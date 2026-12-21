@@ -11,6 +11,7 @@ import { toast } from 'sonner';
 import { getApiErrorMessage } from '@/api/client';
 import { useDemoSession } from '@/components/demo/demo-context';
 import { useRoomDetailsQuery } from '@/api/rooms';
+import { useLibraryMatchQuery, type LibraryMatchEntry, type LibraryMatchTrackQuery } from '@/api/library';
 import {
   sortRequestsForQueue,
   useMarkRequestPlayedMutation,
@@ -19,6 +20,7 @@ import {
   useRequestsByRoomQuery,
 } from '@/api/requests';
 import type { RequestStatus, SongRequest } from '@/api/types';
+import { InCrateBadge } from './in-crate-badge';
 
 const statusOrder: Record<RequestStatus, number> = {
   playing: 0,
@@ -67,6 +69,8 @@ interface AdminRequestRowProps {
   onMarkAsPlayed: (requestId: string) => void;
   onDeleteRequest: (requestId: string) => void;
   actionPending: boolean;
+  crateMatch?: LibraryMatchEntry;
+  hasLibrary: boolean;
 }
 
 const AdminRequestRow = ({
@@ -77,6 +81,8 @@ const AdminRequestRow = ({
   onMarkAsPlayed,
   onDeleteRequest,
   actionPending,
+  crateMatch,
+  hasLibrary,
 }: AdminRequestRowProps) => (
   <div className="grid grid-cols-[2.75rem_minmax(0,1fr)] items-center gap-x-3 gap-y-3 border-b px-3 py-3 last:border-b-0 sm:flex sm:px-4">
     <span className="hidden w-4 shrink-0 text-sm text-muted-foreground sm:block">
@@ -128,6 +134,8 @@ const AdminRequestRow = ({
       >
         {statusLabel}
       </Badge>
+
+      <InCrateBadge match={crateMatch} hasLibrary={hasLibrary} />
 
       <div className="flex shrink-0 items-center gap-1 rounded-full bg-green-50 px-2.5 py-1 text-sm font-medium text-green-700 dark:bg-green-950 dark:text-green-300">
         <ThumbsUp className="size-4" strokeWidth={2} aria-hidden="true" />
@@ -251,6 +259,20 @@ const RequestListAdmin: React.FC = () => {
     return sortRequestsForAdminDisplay(activeRequests);
   }, [requestsQuery.data?.requests]);
 
+  const matchQueries = useMemo<LibraryMatchTrackQuery[]>(
+    () =>
+      requests.map((req) => ({
+        id: req._id,
+        title: req.track.title,
+        artist: req.track.artist,
+      })),
+    [requests]
+  );
+
+  const libraryMatchQuery = useLibraryMatchQuery(matchQueries, {
+    enabled: !demo && requests.length > 0,
+  });
+
   if (roomQuery.isLoading || requestsQuery.isLoading) {
     return <div>Loading requests...</div>;
   }
@@ -296,6 +318,8 @@ const RequestListAdmin: React.FC = () => {
                   request={request}
                   index={index}
                   statusLabel={getQueueStatusLabel(request, requests)}
+                  crateMatch={libraryMatchQuery.data?.matches[request._id]}
+                  hasLibrary={Boolean(!demo && libraryMatchQuery.data?.hasLibrary)}
                   onMarkAsPlaying={handleMarkAsPlaying}
                   onMarkAsPlayed={handleMarkAsPlayed}
                   onDeleteRequest={handleDeleteRequest}

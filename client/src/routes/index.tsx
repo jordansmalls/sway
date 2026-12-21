@@ -30,6 +30,7 @@ import ResetPassword from "../pages/auth/ResetPassword"
 // protected routes
 import CreateUsername from "../pages/auth/CreateUsername"
 import Insights from "@/pages/Insights"
+import Library from "@/pages/Library"
 import Dashboard from "@/pages/Dashboard"
 import Settings from '../pages/auth/Settings';
 import CreateRoom from "../pages/rooms/CreateRoom"
@@ -89,6 +90,7 @@ export const router = createBrowserRouter(
             element={<Navigate to="/dashboard" replace />}
           />
           <Route path="/insights" element={<Insights />} />
+          <Route path="/library" element={<Library />} />
           <Route path="/create-room" element={<CreateRoom />} />
           <Route path="/settings" element={<Settings />} />
           <Route path="/not-room-owner" element={<NotRoomOwner />} />
