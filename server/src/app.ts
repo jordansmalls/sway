@@ -17,6 +17,7 @@ import exportRouter from "./routes/export.routes";
 import analyticsRouter from "./routes/analytics.routes";
 import globalRouter from "./routes/global.routes"
 import demoRouter from "./demo/demo.routes";
+import tracklistRouter from "./routes/tracklist.routes";
 
 export const app = express();
 
@@ -44,6 +45,7 @@ app.use("/api/spotify", spotifyRouter);
 app.use("/api/requests", requestRouter);
 app.use("/api/exports", exportRouter);
 app.use("/api/analytics", analyticsRouter);
+app.use("/api/tracklists", tracklistRouter);
 app.use("/api/global", globalRouter)
 app.use(notFound);
 

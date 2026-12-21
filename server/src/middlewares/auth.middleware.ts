@@ -10,7 +10,7 @@ type SessionUser = NonNullable<Awaited<ReturnType<typeof resolveSession>>["user"
 declare global {
     namespace Express {
         interface Request {
-            /** Set by `protect` (always) and `identifyRoomOwner` (when the DJ owns the room). */
+            /** Set by `protect` (always), `optionalProtect` (when a valid session exists), and `identifyRoomOwner` (when the DJ owns the room). */
             user?: SessionUser;
         }
     }
@@ -64,6 +64,20 @@ const protect = async (req: Request, res: Response, next: NextFunction) => {
     next();
 };
 
+/** Resolve a session when possible, but allow public routes to continue anonymously. */
+const optionalProtect = async (req: Request, _res: Response, next: NextFunction) => {
+    const token = req.cookies?.jwt;
+    if (typeof token === "string" && token) {
+        try {
+            const session = await resolveSession(token);
+            if (session.user) req.user = session.user;
+        } catch {
+            // Public reads remain available if token validation or the user lookup fails.
+        }
+    }
+    next();
+};
+
 /**
  * For public routes that take a `roomId` body: marks a signed-in DJ adding to their own room, so
  * guest limits can step aside. Never rejects; anyone else continues as a guest.
@@ -81,5 +95,5 @@ const identifyRoomOwner = async (req: Request, res: Response, next: NextFunction
     next();
 };
 
-export { protect, identifyRoomOwner };
+export { protect, optionalProtect, identifyRoomOwner };
 export type { SessionUser };
