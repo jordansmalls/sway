@@ -1,4 +1,6 @@
 import type { Types } from "mongoose";
+import Request from "../models/request.model";
+import Room from "../models/room.model";
 import Tracklist from "../models/tracklist.model";
 import User from "../models/user.model";
 
@@ -149,6 +151,19 @@ type PublicTracklistSummary = TracklistSummary & {
     owner: { _id: string; username: string | null };
 };
 
+export type RoomTracklistSummary = {
+    _id: string;
+    roomId: string;
+    roomCode: string;
+    title: string;
+    description: string;
+    trackCount: number;
+    totalVotes: number;
+    coverArtUrl: string | null;
+    createdAt: Date;
+    updatedAt: Date;
+};
+
 const objectIdString = (value: unknown): string => String(value ?? "");
 const ownerFrom = (user: any) => ({
     _id: objectIdString(user?._id ?? user),
@@ -213,6 +228,72 @@ export const createTracklist = async (user: { _id: Types.ObjectId | string; user
 export const listOwnTracklists = async (userId: Types.ObjectId | string) => {
     const rows = await Tracklist.find({ userId }).select(summaryProjection).sort({ updatedAt: -1, _id: -1 }).lean();
     return rows.map((row) => summary(row));
+};
+
+export const listOwnRoomTracklists = async (userId: Types.ObjectId | string): Promise<RoomTracklistSummary[]> => {
+    const rooms = await Room.find({ roomCreator: userId, active: false })
+        .select("roomName roomDescription roomCode createdAt updatedAt")
+        .sort({ updatedAt: -1, _id: -1 })
+        .lean();
+    if (rooms.length === 0) return [];
+
+    const playedStats = await Request.aggregate<{
+        _id: Types.ObjectId;
+        trackCount: number;
+        totalVotes: number;
+        coverArtUrls: (string | null | undefined)[];
+    }>([
+        {
+            $match: {
+                roomId: { $in: rooms.map((room) => room._id) },
+                status: "played",
+            },
+        },
+        {
+            $addFields: {
+                hasPlayedAt: { $cond: [{ $ne: ["$playedAt", null] }, 1, 0] },
+            },
+        },
+        { $sort: { hasPlayedAt: -1, playedAt: 1, createdAt: 1, _id: 1 } },
+        {
+            $group: {
+                _id: "$roomId",
+                trackCount: { $sum: 1 },
+                totalVotes: { $sum: "$votes" },
+                coverArtUrls: { $push: "$track.albumArtUrl" },
+            },
+        },
+    ]);
+
+    const statsByRoom = new Map(
+        playedStats.map((entry) => [
+            objectIdString(entry._id),
+            {
+                trackCount: entry.trackCount,
+                totalVotes: entry.totalVotes,
+                coverArtUrl:
+                    entry.coverArtUrls.find((url): url is string => typeof url === "string" && url.trim().length > 0) ??
+                    null,
+            },
+        ]),
+    );
+
+    return rooms.map((room) => {
+        const id = objectIdString(room._id);
+        const stats = statsByRoom.get(id);
+        return {
+            _id: id,
+            roomId: id,
+            roomCode: String(room.roomCode),
+            title: String(room.roomName),
+            description: String(room.roomDescription ?? ""),
+            trackCount: stats?.trackCount ?? 0,
+            totalVotes: stats?.totalVotes ?? 0,
+            coverArtUrl: stats?.coverArtUrl ?? null,
+            createdAt: room.createdAt,
+            updatedAt: room.updatedAt,
+        };
+    });
 };
 
 export const listPublicTracklists = async (options: { q?: unknown; username?: unknown; limit?: unknown } = {}) => {

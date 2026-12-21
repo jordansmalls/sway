@@ -3,6 +3,7 @@ import {
     createTracklist as create,
     deleteTracklist as remove,
     getTracklist as get,
+    listOwnRoomTracklists,
     listOwnTracklists,
     listPublicTracklists,
     TracklistForbiddenError,
@@ -33,6 +34,17 @@ export const getOwnTracklists = async (req: ExpressRequest, res: Response) => {
     } catch (err) {
         req.log.error({ err }, "There was an error fetching the user's tracklists");
         return errorResponse(res, 500, "Internal Server Error", "We're having trouble loading your tracklists, please try again soon.");
+    }
+};
+
+export const getOwnRoomTracklists = async (req: ExpressRequest, res: Response) => {
+    try {
+        const roomTracklists = await listOwnRoomTracklists(req.user!._id);
+        res.set("Cache-Control", "private, no-store");
+        return res.status(200).json({ success: true, roomTracklists });
+    } catch (err) {
+        req.log.error({ err }, "There was an error fetching the user's past room tracklists");
+        return errorResponse(res, 500, "Internal Server Error", "We're having trouble loading your past room tracklists, please try again soon.");
     }
 };
 

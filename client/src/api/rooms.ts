@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 
 import { analyticsKeys } from "@/api/analytics"
 import { apiClient } from "@/api/client"
+import { tracklistKeys } from "@/api/tracklists"
 import type {
   ApiMessageResponse,
   QueueRequest,
@@ -212,6 +213,7 @@ export function useUpdateRoomMutation() {
       queryClient.invalidateQueries({ queryKey: analyticsKeys.all })
       queryClient.invalidateQueries({ queryKey: roomKeys.all })
       queryClient.invalidateQueries({ queryKey: userKeys.all })
+      queryClient.invalidateQueries({ queryKey: tracklistKeys.rooms() })
     },
   })
 }
@@ -231,6 +233,7 @@ export function useEndRoomMutation() {
       queryClient.invalidateQueries({ queryKey: analyticsKeys.all })
       queryClient.invalidateQueries({ queryKey: roomKeys.all })
       queryClient.invalidateQueries({ queryKey: userKeys.all })
+      queryClient.invalidateQueries({ queryKey: tracklistKeys.rooms() })
     },
   })
 }
@@ -244,6 +247,7 @@ export function useDeleteRoomMutation() {
       queryClient.invalidateQueries({ queryKey: analyticsKeys.all })
       queryClient.invalidateQueries({ queryKey: roomKeys.all })
       queryClient.invalidateQueries({ queryKey: userKeys.all })
+      queryClient.invalidateQueries({ queryKey: tracklistKeys.rooms() })
     },
   })
 }
@@ -285,10 +289,13 @@ export function useRoomRequestsQuery(roomCode: string) {
   })
 }
 
-export function usePlayedSpotifyRequestsQuery(roomCode: string) {
+export function usePlayedSpotifyRequestsQuery(
+  roomCode: string,
+  options?: { enabled?: boolean }
+) {
   return useQuery({
     queryKey: roomKeys.playedSpotify(roomCode),
     queryFn: () => getPlayedSpotifyRequests(roomCode),
-    enabled: roomCode.length > 0,
+    enabled: (options?.enabled ?? true) && roomCode.length > 0,
   })
 }

@@ -40,6 +40,19 @@ export type TracklistSummary = {
 
 export type PublicTracklistSummary = TracklistSummary & { owner: TracklistOwner }
 
+export type RoomTracklistSummary = {
+  _id: string
+  roomId: string
+  roomCode: string
+  title: string
+  description: string
+  trackCount: number
+  totalVotes: number
+  coverArtUrl: string | null
+  createdAt: string
+  updatedAt: string
+}
+
 export type Tracklist = TracklistSummary & {
   owner: TracklistOwner
   tracks: TracklistTrack[]
@@ -65,12 +78,14 @@ export type PublicTracklistsParams = { q?: string; username?: string }
 
 type TracklistResponse = { success: true; tracklist: Tracklist }
 type TracklistsResponse = { success: true; tracklists: TracklistSummary[] }
+type RoomTracklistsResponse = { success: true; roomTracklists: RoomTracklistSummary[] }
 type PublicTracklistsResponse = { success: true; tracklists: PublicTracklistSummary[] }
 type DeleteTracklistResponse = { success: true; deletedTracklistId: string }
 
 export const tracklistKeys = {
   all: ["tracklists"] as const,
   mine: () => [...tracklistKeys.all, "mine"] as const,
+  rooms: () => [...tracklistKeys.all, "rooms"] as const,
   public: (params: PublicTracklistsParams = {}) =>
     [...tracklistKeys.all, "public", params] as const,
   detail: (id: string) => [...tracklistKeys.all, "detail", id] as const,
@@ -78,6 +93,11 @@ export const tracklistKeys = {
 
 export async function getMyTracklists() {
   const { data } = await apiClient.get<TracklistsResponse>("/api/tracklists")
+  return data
+}
+
+export async function getMyRoomTracklists() {
+  const { data } = await apiClient.get<RoomTracklistsResponse>("/api/tracklists/rooms")
   return data
 }
 
@@ -108,6 +128,10 @@ export async function deleteTracklist(tracklistId: string) {
 
 export function useMyTracklistsQuery(options: { enabled?: boolean } = {}) {
   return useQuery({ queryKey: tracklistKeys.mine(), queryFn: getMyTracklists, enabled: options.enabled })
+}
+
+export function useMyRoomTracklistsQuery(options: { enabled?: boolean } = {}) {
+  return useQuery({ queryKey: tracklistKeys.rooms(), queryFn: getMyRoomTracklists, enabled: options.enabled })
 }
 
 export function usePublicTracklistsQuery(
