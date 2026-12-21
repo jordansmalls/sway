@@ -82,8 +82,8 @@ export const createRequest = async (req: ExpressRequest, res: Response, next: Ne
         });
     }
 
-    // Check if room exists
-    const room = await Room.findById(roomId);
+    // Check if room exists without loading the base64 QR payload.
+    const room = await Room.findById(roomId).select("active allowExplicit").lean();
     if (!room) {
         return res.status(404).json({
             success: false,
@@ -92,82 +92,130 @@ export const createRequest = async (req: ExpressRequest, res: Response, next: Ne
         });
     }
 
+    const roomEndedResponse = () => res.status(409).json({
+        success: false,
+        error: "Conflict - room has ended",
+        message: "This room has ended and is no longer accepting requests.",
+    });
+
     // Ended rooms are history; neither new requests nor duplicate upvotes may change them.
     if (!room.active) {
-        return res.status(409).json({
-            success: false,
-            error: "Conflict - room has ended",
-            message: "This room has ended and is no longer accepting requests.",
-        });
+        return roomEndedResponse();
     }
 
     try {
+        const canonicalRoomId = String(room._id);
         const guestId = req.cookies.sway_guest;
         const capacity = { roomOwner: Boolean(res.locals.roomOwner) };
-        const filter = { roomId, "track.spotifyTrackId": spotifyTrackId, status: { $in: ["pending", "playing"] as const } };
+        const filter = { roomId: room._id, "track.spotifyTrackId": spotifyTrackId, status: { $in: ["pending", "playing"] as const } };
         let metadata: Awaited<ReturnType<typeof resolveRequestTrack>> | undefined;
         // When the room blocks explicit songs, only a track Spotify confirmed clean gets in (D4).
         // Rejections return before any write, vote, or emit; checkQueueCapacity only reads counts.
         let blocksExplicit = room.allowExplicit === false;
+        const unavailableExplicitResponse = () => res.status(503).json({
+            success: false,
+            error: "Service Unavailable",
+            message: "We couldn't check this song right now, please try again shortly.",
+        });
         const rejectExplicit = (explicit: boolean | undefined) => {
             if (!blocksExplicit || explicit === false) return undefined;
             return explicit
                 ? res.status(422).json({ success: false, error: "Unprocessable Entity: explicit track", message: "This room isn't accepting explicit songs." })
-                : res.status(503).json({ success: false, error: "Service Unavailable", message: "We couldn't check this song right now, please try again shortly." });
-        };
-        // Legacy queued rows have no stored flag, so ask Spotify (metadata is reused if already resolved).
-        const queuedExplicit = async (queued: { track: { title: string; artist: string; explicit?: boolean | null } }) => {
-            if (typeof queued.track.explicit === "boolean") return queued.track.explicit;
-            metadata ??= await resolveRequestTrack({ id: spotifyTrackId, name: queued.track.title, artist: queued.track.artist });
-            return metadata.explicit;
+                : unavailableExplicitResponse();
         };
         const existing = await Request.findOne(filter).select("track");
         if (!existing) {
-            await checkQueueCapacity(roomId, guestId, capacity);
+            await checkQueueCapacity(canonicalRoomId, guestId, capacity);
             metadata = await resolveRequestTrack(track);
             const rejected = rejectExplicit(metadata.explicit);
             if (rejected) return rejected;
         } else if (blocksExplicit) {
-            const rejected = rejectExplicit(await queuedExplicit(existing));
+            let explicit: boolean | undefined = typeof existing.track.explicit === "boolean" ? existing.track.explicit : undefined;
+            if (explicit === undefined) {
+                metadata = await resolveRequestTrack({ id: spotifyTrackId, name: existing.track.title, artist: existing.track.artist });
+                explicit = metadata.explicit;
+            }
+            const rejected = rejectExplicit(explicit);
             if (rejected) return rejected;
         }
-        return await withQueueAdmission(String(roomId), async () => {
-            // updateRoom changes allowExplicit under this lock, so this read holds until the write below.
-            blocksExplicit = (await Room.findById(roomId).select("allowExplicit").lean())?.allowExplicit === false;
-            const queued = await Request.findOne(filter);
-            if (!queued) await checkQueueCapacity(roomId, guestId, capacity);
-            // Re-check inside the lock: the queue or the room setting may have changed since the pre-check.
-            if (blocksExplicit) {
-                const rejected = rejectExplicit(queued ? await queuedExplicit(queued) : (metadata ??= await resolveRequestTrack(track)).explicit);
-                if (rejected) return rejected;
-            }
-            let request = queued;
-            let alreadyQueued = Boolean(queued);
-            if (!request) {
-                metadata ??= await resolveRequestTrack(track);
-                try {
-                    const result = await Request.findOneAndUpdate(filter, { $setOnInsert: {
-                        roomId, guestId, status: "pending", votes: 0, playedAt: null, completedAt: null,
-                        requestedBy: requestedBy || null,
-                        track: metadata,
-                    } }, { upsert: true, returnDocument: "after", includeResultMetadata: true, setDefaultsOnInsert: false, runValidators: true });
-                    request = result.value;
-                    alreadyQueued = Boolean(result.lastErrorObject?.updatedExisting);
-                } catch (error) {
-                    if ((error as { code?: number }).code !== 11000) throw error;
-                    request = await Request.findOne(filter);
-                    alreadyQueued = true;
+        type AdmissionOutcome =
+            | { response: Response }
+            | { resolveInput: { id: string; name?: unknown; artist?: unknown; albumImage?: unknown } };
+
+        // Never await Spotify inside the per-room lock: if state changed before acquiring the lock
+        // and we still need metadata, exit the lock, resolve once outside it, and re-enter.
+        for (let attempt = 0; attempt < 2; attempt++) {
+            const outcome = await withQueueAdmission<AdmissionOutcome>(canonicalRoomId, async () => {
+                // updateRoom changes allowExplicit under this lock, so this read holds until the write below.
+                const latestRoom = await Room.findById(room._id).select("active allowExplicit").lean();
+                if (!latestRoom) {
+                    return {
+                        response: res.status(404).json({
+                            success: false,
+                            error: "Resource not found",
+                            message: "Room does not exist!",
+                        }),
+                    };
                 }
-            }
-            if (!request) throw Object.assign(new Error("The queue changed. Please try again."), { status: 409, expose: true });
-            const result = await castVote(String(request._id), guestId);
-            if (!result.alreadyVoted) emitToRoom(roomId, alreadyQueued ? "request:updated" : "request:created", result.request);
-            return res.status(alreadyQueued ? 200 : 201).json({
-                success: true, alreadyQueued, alreadyVoted: result.alreadyVoted,
-                message: result.alreadyVoted ? "You already voted for this request." : `Success! Your vote for ${result.request.track.title} has been counted.`,
-                request: { ...result.request.toObject(), hasVoted: true },
+                if (!latestRoom.active) {
+                    return { response: roomEndedResponse() };
+                }
+                blocksExplicit = latestRoom.allowExplicit === false;
+                const queued = await Request.findOne(filter);
+                // Re-check explicit inside the lock before capacity checks, writes, votes, or emits.
+                if (blocksExplicit) {
+                    if (queued) {
+                        if (typeof queued.track.explicit === "boolean") {
+                            const rejected = rejectExplicit(queued.track.explicit);
+                            if (rejected) return { response: rejected };
+                        } else if (!metadata) {
+                            return { resolveInput: { id: spotifyTrackId, name: queued.track.title, artist: queued.track.artist } };
+                        } else {
+                            const rejected = rejectExplicit(metadata.explicit);
+                            if (rejected) return { response: rejected };
+                        }
+                    } else {
+                        if (!metadata) return { resolveInput: track };
+                        const rejected = rejectExplicit(metadata.explicit);
+                        if (rejected) return { response: rejected };
+                    }
+                }
+                if (!queued) {
+                    if (!metadata) return { resolveInput: track };
+                    await checkQueueCapacity(canonicalRoomId, guestId, capacity);
+                }
+                let request = queued;
+                let alreadyQueued = Boolean(queued);
+                if (!request) {
+                    try {
+                        const result = await Request.findOneAndUpdate(filter, { $setOnInsert: {
+                            roomId: room._id, guestId, status: "pending", votes: 0, playedAt: null, completedAt: null,
+                            requestedBy: requestedBy || null,
+                            track: metadata,
+                        } }, { upsert: true, returnDocument: "after", includeResultMetadata: true, setDefaultsOnInsert: false, runValidators: true });
+                        request = result.value;
+                        alreadyQueued = Boolean(result.lastErrorObject?.updatedExisting);
+                    } catch (error) {
+                        if ((error as { code?: number }).code !== 11000) throw error;
+                        request = await Request.findOne(filter);
+                        alreadyQueued = true;
+                    }
+                }
+                if (!request) throw Object.assign(new Error("The queue changed. Please try again."), { status: 409, expose: true });
+                const result = await castVote(String(request._id), guestId);
+                if (!result.alreadyVoted) emitToRoom(canonicalRoomId, alreadyQueued ? "request:updated" : "request:created", result.request);
+                return {
+                    response: res.status(alreadyQueued ? 200 : 201).json({
+                        success: true, alreadyQueued, alreadyVoted: result.alreadyVoted,
+                        message: result.alreadyVoted ? "You already voted for this request." : `Success! Your vote for ${result.request.track.title} has been counted.`,
+                        request: { ...result.request.toObject(), hasVoted: true },
+                    }),
+                };
             });
-        });
+            if ("response" in outcome) return outcome.response;
+            if (attempt === 0) metadata ??= await resolveRequestTrack(outcome.resolveInput);
+        }
+        return unavailableExplicitResponse();
     } catch (err) {
         next(err);
     }

@@ -1,5 +1,4 @@
 import { useState } from 'react';
-import { useParams } from 'react-router-dom';
 import { useDemoSession } from '@/components/demo/demo-context';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
@@ -15,19 +14,20 @@ import {
 } from '@/components/ui/dialog';
 import { toast } from 'sonner';
 import { SpinnerButton } from '../buttons/spinner-button';
+import { ExplicitBadge } from '../rooms/explicit-badge';
 import SpotifySearch, { type SpotifySearchTrack } from '../rooms/spotify-search';
 import { getApiErrorMessage } from '@/api/client';
 import {
   createRequestTrackFromSpotifyTrack,
   useCreateRequestMutation,
 } from '@/api/requests';
-import { useRoomDetailsQuery } from '@/api/rooms';
 
 interface RequestDialogProps {
   roomId: string;
   triggerText: string;
   requestedBy: string;
   triggerClassName?: string;
+  allowExplicit?: boolean;
 }
 
 const RequestDialogAdmin = ({
@@ -35,14 +35,13 @@ const RequestDialogAdmin = ({
   triggerText,
   requestedBy,
   triggerClassName,
+  allowExplicit = true,
 }: RequestDialogProps) => {
   const [selectedTrack, setSelectedTrack] = useState<SpotifySearchTrack | null>(null);
   const demo = useDemoSession();
   const [isOpen, setIsOpen] = useState(false);
   const createRequestMutation = useCreateRequestMutation();
-  // Same cached query the room page uses; room:updated invalidates it, so the toggle shows up live.
-  const { roomCode: rawRoomCode } = useParams<{ roomCode: string }>();
-  const allowExplicit = useRoomDetailsQuery(rawRoomCode?.toUpperCase() ?? '').data?.roomDetails.allowExplicit ?? true;
+  const selectedTrackBlocked = Boolean(selectedTrack && !allowExplicit && selectedTrack.explicit === true);
 
   const handleTrackSelect = (track: SpotifySearchTrack) => {
     setSelectedTrack(track);
@@ -53,6 +52,7 @@ const RequestDialogAdmin = ({
       toast.error("Choose a track first", { description: "Search for a song and select a result before adding it to the queue." })
       return;
     }
+    if (selectedTrackBlocked) return;
 
     try {
       const { alreadyQueued } = await createRequestMutation.mutateAsync({
@@ -118,15 +118,23 @@ const RequestDialogAdmin = ({
                   <img
                     src={selectedTrack.albumImage}
                     alt={`Album art for ${selectedTrack.name}`}
-                    className="size-11 rounded-md bg-muted object-cover"
+                    className="size-11 shrink-0 rounded-md bg-muted object-cover"
                   />
                   <div className="flex-1 min-w-0">
-                    <div className="font-medium truncate">
-                      {selectedTrack.name}
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <div className="font-medium truncate">
+                        {selectedTrack.name}
+                      </div>
+                      <ExplicitBadge explicit={selectedTrack.explicit} />
                     </div>
                     <div className="text-sm text-muted-foreground truncate">
                       {selectedTrack.artist}
                     </div>
+                    {selectedTrackBlocked && (
+                      <div className="text-xs text-destructive">
+                        Not allowed in this room
+                      </div>
+                    )}
                   </div>
                 </div>
               )}
@@ -148,7 +156,7 @@ const RequestDialogAdmin = ({
               loadingText="Sending..."
               variant="default"
               className="transition ease-in"
-              disabled={!selectedTrack || createRequestMutation.isPending}
+              disabled={!selectedTrack || selectedTrackBlocked || createRequestMutation.isPending}
             >
               Send Request
             </SpinnerButton>

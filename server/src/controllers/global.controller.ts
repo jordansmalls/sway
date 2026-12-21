@@ -128,8 +128,17 @@ export const fetchMostPlayedTracks = async (): Promise<any[]> => {
                 albumArtUrl: { $first: "$track.albumArtUrl" },
                 spotifyLink: { $first: "$track.spotifyLink" },
                 spotifyURI: { $first: "$track.spotifyURI" },
-                // The latest request's flag: $max compares `at` first. Works on MongoDB 5.0, unlike $top.
-                explicit: { $max: { at: "$createdAt", value: "$track.explicit" } },
+                // Latest known flag: ignore missing/non-bool values so an outage row doesn't erase an earlier flag.
+                // $max compares `at` first and works on MongoDB 5.0, unlike $top.
+                explicit: {
+                    $max: {
+                        $cond: [
+                            { $eq: [{ $type: "$track.explicit" }, "bool"] },
+                            { at: "$createdAt", value: "$track.explicit" },
+                            null,
+                        ],
+                    },
+                },
                 playCount: { $sum: 1 },
                 latestPlayedAt: { $max: "$playedAt" },
             },

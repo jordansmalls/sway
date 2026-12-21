@@ -384,4 +384,27 @@ describe("Demo explicit filter", () => {
         vi.mocked(getDemoSpotifyTrack).mockResolvedValueOnce({ ...demoCatalog[0]!, id: seeded.track.spotifyTrackId, explicit: false });
         expect((await requestTrack(demo, seeded.track.spotifyTrackId)).body.alreadyQueued).toBe(true);
     });
+
+    it("supports partial room updates and fails closed with 503 when explicit is undefined", async () => {
+        const demo = await start();
+        const originalName = demo.room.roomName;
+        const originalDescription = demo.room.roomDescription;
+
+        const partial = await request(app).put(api(`/rooms/${demo.room._id}`)).set("X-Demo-Token", demo.djToken).send({ allowExplicit: false });
+        expect(partial.status).toBe(200);
+        expect(partial.body.updatedRoom).toMatchObject({ roomName: originalName, roomDescription: originalDescription, allowExplicit: false });
+
+        expect((await request(app).put(api(`/rooms/${demo.room._id}`)).set("X-Demo-Token", demo.djToken).send({ roomName: "   " })).status).toBe(400);
+        expect((await request(app).put(api(`/rooms/${demo.room._id}`)).set("X-Demo-Token", demo.djToken).send({ roomDescription: "x".repeat(451) })).status).toBe(400);
+
+        const unknownTrack = { ...demoCatalog[11]!, id: "Unknown0123456789012ab", explicit: undefined };
+        vi.mocked(getDemoSpotifyTrack).mockResolvedValueOnce(unknownTrack as any);
+        const failedClosed = await requestTrack(demo, unknownTrack.id);
+        expect(failedClosed.status).toBe(503);
+        expect(failedClosed.body).toEqual({
+            success: false,
+            error: "Service Unavailable",
+            message: "We couldn't check this song right now, please try again shortly.",
+        });
+    });
 });

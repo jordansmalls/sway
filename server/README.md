@@ -171,7 +171,7 @@ Prefix: `/api/rooms`.
 | DELETE | `/:roomId` | Private, owner only | Removes the room and its requests; no body required |
 | GET | `/:roomCode` | Public | `roomDetails` |
 | GET | `/:roomCode/fetch/requests` | Public | Normalized queue in `data`, including Spotify links, status, and `explicit` |
-| GET | `/:roomCode/fetch/spotify/played` | Public | Played tracklist in `data` with formatted request/play times |
+| GET | `/:roomCode/fetch/spotify/played` | Public | Played tracklist in `data`, including `explicit` and formatted request/play times |
 
 A non-boolean `allowExplicit` (for example the string `"false"`) returns `400`. Join, room details, and the active summary all return `allowExplicit`.
 
@@ -196,7 +196,7 @@ Prefix: `/api/requests`.
 
 The normal create handler accepts the Spotify search shape: `track.id` is required, and `track.name`, `track.artist`, and `track.albumImage` are fallbacks. The server looks up the canonical title, artist, and artwork from Spotify, then stores them with derived Spotify links. It uses the submitted metadata only when Spotify returns `429` or `503`, so a provider outage doesn't stop the queue. Use the shared client track mapper rather than assuming search and stored track shapes are identical.
 
-When the room's `allowExplicit` is `false`, the server checks Spotify's `explicit` flag before any capacity check, write, or vote. An explicit track returns `422` (`error: "Unprocessable Entity: explicit track"`, `message: "This room isn't accepting explicit songs."`), including a duplicate submission of an explicit track that was queued before the filter was turned on. If Spotify can't confirm the track, the request fails closed with `503` ("We couldn't check this song right now, please try again shortly."). The rule applies to the room's DJ too. Voting on an already-queued request with `PUT /vote` is never blocked, and turning the filter on leaves explicit songs already in the queue for the DJ to remove.
+When the room's `allowExplicit` is `false`, the server checks Spotify's `explicit` flag before any write or vote (for new tracks, the read-only capacity check runs first so capped guests don't spend Spotify quota). An explicit track returns `422` (`error: "Unprocessable Entity: explicit track"`, `message: "This room isn't accepting explicit songs."`), including a duplicate submission of an explicit track that was queued before the filter was turned on. If Spotify can't confirm the track, the request fails closed with `503` ("We couldn't check this song right now, please try again shortly."). The rule applies to the room's DJ too. Voting on an already-queued request with `PUT /vote` is never blocked, and turning the filter on leaves explicit songs already in the queue for the DJ to remove.
 
 Submitting a track that is already pending or playing adds the guest's vote to the existing request instead of creating a duplicate. Each guest gets one vote per request, tracked by the `sway_guest` cookie. New requests, duplicate submissions, and votes return 409 after the room has ended, and votes also return 409 once a request has been played. A room holds at most 200 pending requests, and each guest at most 5. The 5-request cap and the guest rate limits don't apply when the signed-in DJ adds to their own room, for example from the recommendations panel.
 
@@ -234,7 +234,7 @@ Prefix: `/api/analytics/:userId`.
 | GET | `/recommended-tracks` | Public | `source` and up to 20 recommended `tracks` |
 | GET | `/request-activity?range=7d` | Private, owner or admin | `range`, `interval`, and activity `data` |
 
-Song rankings include Spotify metadata, `explicit` when known (taken from the most recent request), `requestCount`, `playCount`, `totalVotes`, `latestRequestedAt`, and `latestPlayedAt`. These support profile and dashboard tables.
+Song rankings include Spotify metadata, `explicit` when known (taken from the most recent request that has a known flag), `requestCount`, `playCount`, `totalVotes`, `latestRequestedAt`, and `latestPlayedAt`. These support profile and dashboard tables.
 
 Recommended tracks power the room admin's recommendations panel. Once a DJ has played 20 different songs, the response uses `source: "personal"` and lists their most played songs. Until then, it uses `source: "global"` with Sway's most played tracks, topped up from a curated list of popular songs ([popular.tracks.ts](src/utils/popular.tracks.ts), reusing the demo's verified Spotify snapshots). With no global play history yet, the source is `popular`. Tracks from play history carry `explicit` when known; the curated popular tracks don't, and the client hides `explicit: true` picks in rooms that block explicit songs.
 

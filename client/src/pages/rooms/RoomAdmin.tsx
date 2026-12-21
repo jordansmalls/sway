@@ -138,6 +138,7 @@ const RoomAdmin = () => {
               roomId={room._id}
               triggerText="Add Song to Request List"
               requestedBy={user.username || 'DJ'}
+              allowExplicit={room.allowExplicit}
             />
           </div>
           <RecommendedTracks
@@ -146,6 +147,7 @@ const RoomAdmin = () => {
             roomId={room._id}
             requestedBy={user.username || 'DJ'}
             active={room.active}
+            allowExplicit={room.allowExplicit}
           />
           <RequestListAdmin />
         </section>

@@ -439,6 +439,7 @@ export const fetchUserInactiveRooms = async (req: ExpressRequest, res: Response)
 
             return {
                 ...room,
+                allowExplicit: room.allowExplicit ?? true,
                 requestsPlayed: counts?.requestsPlayed ?? 0,
                 requestsTotal: counts?.requestsTotal ?? 0,
             };

@@ -88,6 +88,7 @@ export const fetchActiveRoomSummary = async (req: ExpressRequest, res: Response)
             success: true,
             activeRoom: {
                 ...activeRoom,
+                allowExplicit: activeRoom.allowExplicit ?? true,
                 requestsReceived: metrics?.requestsReceived ?? 0,
                 requestsPlayed: metrics?.requestsPlayed ?? 0,
                 requestsWaiting: metrics?.requestsWaiting ?? 0,
@@ -230,9 +231,10 @@ export const updateRoom = async (req: ExpressRequest<{ roomId: string }>, res: R
         if (roomDescription !== undefined) update.roomDescription = roomDescription;
         if (allowExplicit !== undefined) update.allowExplicit = allowExplicit;
 
-        const write = () => Room.findByIdAndUpdate(roomId, update, { new: true, runValidators: true });
+        const canonicalRoomId = String(room._id);
+        const write = () => Room.findByIdAndUpdate(room._id, update, { new: true, runValidators: true });
         // Wait for in-flight admissions, so no request checked against the old setting is written after this saves.
-        const updatedRoom = allowExplicit === undefined ? await write() : await withQueueAdmission(roomId, write);
+        const updatedRoom = allowExplicit === undefined ? await write() : await withQueueAdmission(canonicalRoomId, write);
 
         if (!updatedRoom) {
             return res.status(500).json({
@@ -245,7 +247,7 @@ export const updateRoom = async (req: ExpressRequest<{ roomId: string }>, res: R
 
         try {
             // emit the live event update to all connected clients in the room
-            emitRoomUpdated(roomId, updatedRoom);
+            emitRoomUpdated(canonicalRoomId, updatedRoom);
         } catch (err) {
             req.log.error({ err }, "There was an error: Failed to emit room updated event");
         }

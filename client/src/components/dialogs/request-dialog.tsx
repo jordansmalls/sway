@@ -1,5 +1,4 @@
 import { useState } from 'react';
-import { useParams } from 'react-router-dom';
 import { useDemoSession } from '@/components/demo/demo-context';
 import { Button } from '@/components/ui/button';
 import { PulsatingButton } from '@/registry/magicui/pulsating-button';
@@ -18,13 +17,13 @@ import { Label } from '@/components/ui/label';
 import { cn } from '../../lib/utils';
 import { toast } from 'sonner';
 import { SpinnerButton } from '../buttons/spinner-button';
+import { ExplicitBadge } from '../rooms/explicit-badge';
 import SpotifySearch, { type SpotifySearchTrack } from '../rooms/spotify-search';
 import { getApiErrorMessage } from '@/api/client';
 import {
   createRequestTrackFromSpotifyTrack,
   useCreateRequestMutation,
 } from '@/api/requests';
-import { useRoomDetailsQuery } from '@/api/rooms';
 
 interface RequestDialogProps {
   roomId: string;
@@ -32,17 +31,16 @@ interface RequestDialogProps {
   classes: string;
   triggerIcon?: React.ReactNode;
   pulsating?: boolean;
+  allowExplicit?: boolean;
 }
 
-const RequestDialog = ({ roomId, triggerText, classes, triggerIcon, pulsating = false }: RequestDialogProps) => {
+const RequestDialog = ({ roomId, triggerText, classes, triggerIcon, pulsating = false, allowExplicit = true }: RequestDialogProps) => {
   const [selectedTrack, setSelectedTrack] = useState<SpotifySearchTrack | null>(null);
   const demo = useDemoSession();
   const [requestedBy, setRequestedBy] = useState('');
   const [isOpen, setIsOpen] = useState(false);
   const createRequestMutation = useCreateRequestMutation();
-  // Same cached query the room page uses; room:updated invalidates it, so the toggle shows up live.
-  const { roomCode: rawRoomCode } = useParams<{ roomCode: string }>();
-  const allowExplicit = useRoomDetailsQuery(rawRoomCode?.toUpperCase() ?? '').data?.roomDetails.allowExplicit ?? true;
+  const selectedTrackBlocked = Boolean(selectedTrack && !allowExplicit && selectedTrack.explicit === true);
 
   const handleTrackSelect = (track: SpotifySearchTrack) => {
     setSelectedTrack(track);
@@ -53,6 +51,7 @@ const RequestDialog = ({ roomId, triggerText, classes, triggerIcon, pulsating = 
       toast.error("Oops! You didn't pick a song.", { description: "Please select a song before attempting to send off your request." })
       return;
     }
+    if (selectedTrackBlocked) return;
 
     try {
       const { alreadyQueued } = await createRequestMutation.mutateAsync({
@@ -122,15 +121,23 @@ const RequestDialog = ({ roomId, triggerText, classes, triggerIcon, pulsating = 
                   <img
                     src={selectedTrack.albumImage}
                     alt={`Album art for ${selectedTrack.name}`}
-                    className="size-11 rounded-md bg-muted object-cover"
+                    className="size-11 shrink-0 rounded-md bg-muted object-cover"
                   />
                   <div className="flex-1 min-w-0">
-                    <div className="font-medium truncate">
-                      {selectedTrack.name}
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <div className="font-medium truncate">
+                        {selectedTrack.name}
+                      </div>
+                      <ExplicitBadge explicit={selectedTrack.explicit} />
                     </div>
                     <div className="text-sm text-muted-foreground truncate">
                       {selectedTrack.artist}
                     </div>
+                    {selectedTrackBlocked && (
+                      <div className="text-xs text-destructive">
+                        Not allowed in this room
+                      </div>
+                    )}
                   </div>
                 </div>
               )}
@@ -164,7 +171,7 @@ const RequestDialog = ({ roomId, triggerText, classes, triggerIcon, pulsating = 
               loadingText="Sending..."
               variant="default"
               className="transition ease-in"
-              disabled={!selectedTrack || createRequestMutation.isPending}
+              disabled={!selectedTrack || selectedTrackBlocked || createRequestMutation.isPending}
             >
               Send Request
             </SpinnerButton>

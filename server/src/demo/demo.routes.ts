@@ -156,11 +156,14 @@ demoRouter.use("/api", async (req, res) => {
         if (!ownRoom(editRoom[1])) return notFound();
         if (body.allowExplicit !== undefined && typeof body.allowExplicit !== "boolean")
             return res.status(400).json({ success: false, error: "Invalid Credentials: allowExplicit must be a boolean", message: "The explicit songs setting must be on or off." });
-        if (typeof body.roomName !== "string" || !body.roomName.trim() || body.roomName.length > 100 ||
-            typeof body.roomDescription !== "string" || !body.roomDescription.trim() || body.roomDescription.length > 450)
+        if (body.roomName !== undefined && (typeof body.roomName !== "string" || !body.roomName.trim() || body.roomName.length > 100))
             return fail(res, 400, "Enter a room name (up to 100 characters) and description (up to 450 characters).");
-        room.roomName = body.roomName.trim(); room.roomDescription = body.roomDescription.trim(); room.updatedAt = new Date().toISOString();
+        if (body.roomDescription !== undefined && (typeof body.roomDescription !== "string" || !body.roomDescription.trim() || body.roomDescription.length > 450))
+            return fail(res, 400, "Enter a room name (up to 100 characters) and description (up to 450 characters).");
+        if (body.roomName !== undefined) room.roomName = body.roomName.trim();
+        if (body.roomDescription !== undefined) room.roomDescription = body.roomDescription.trim();
         if (body.allowExplicit !== undefined) room.allowExplicit = body.allowExplicit;
+        room.updatedAt = new Date().toISOString();
         if (await save(session, res)) return ok({ updatedRoom: room });
         return;
     }
@@ -182,9 +185,12 @@ demoRouter.use("/api", async (req, res) => {
                 return undefined;
             }
         };
-        const rejectExplicit = (explicit: boolean | undefined) => blocksExplicit && explicit !== false
-            ? res.status(422).json({ success: false, error: "Unprocessable Entity: explicit track", message: "This room isn't accepting explicit songs." })
-            : undefined;
+        const rejectExplicit = (explicit: boolean | undefined) => {
+            if (!blocksExplicit || explicit === false) return undefined;
+            return explicit
+                ? res.status(422).json({ success: false, error: "Unprocessable Entity: explicit track", message: "This room isn't accepting explicit songs." })
+                : res.status(503).json({ success: false, error: "Service Unavailable", message: "We couldn't check this song right now, please try again shortly." });
+        };
         if (existing && blocksExplicit) {
             let explicit = existing.track.explicit;
             if (typeof explicit !== "boolean") {

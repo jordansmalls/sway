@@ -5,6 +5,7 @@ import { getApiErrorMessage } from "@/api/client"
 import { usePlayedSpotifyRequestsQuery } from "@/api/rooms"
 import type { RoomTracklistSummary } from "@/api/tracklists"
 import { TracklistExportDropdown } from "@/components/dropdowns/tracklist-export-dropdown"
+import { ExplicitBadge } from "@/components/rooms/explicit-badge"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -132,7 +133,10 @@ export function RoomTracklistDetailDialog({ roomTracklist, open, onOpenChange }:
                                   )}
                                 </div>
                                 <div className="min-w-0">
-                                  <div className="font-medium">{track.title}</div>
+                                  <div className="flex min-w-0 items-center gap-1.5">
+                                    <div className="truncate font-medium">{track.title}</div>
+                                    <ExplicitBadge explicit={track.explicit} />
+                                  </div>
                                   <div className="text-xs text-muted-foreground">{track.artist}</div>
                                 </div>
                               </div>

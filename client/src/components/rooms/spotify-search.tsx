@@ -88,8 +88,10 @@ const SpotifySearch = ({ onTrackSelect, allowExplicit = true }: SpotifySearchTes
                   onClick={() => handleSelect(track)}
                   aria-disabled={blocked || undefined}
                   className={cn(
-                    'flex w-full items-center gap-3 rounded-md p-2 text-left transition-colors focus-visible:bg-muted focus-visible:outline-none',
-                    blocked ? 'cursor-not-allowed opacity-50' : 'hover:bg-muted'
+                    'flex w-full items-center gap-3 rounded-md p-2 text-left transition-colors focus-visible:outline-none',
+                    blocked
+                      ? 'cursor-not-allowed opacity-50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset'
+                      : 'hover:bg-muted focus-visible:bg-muted'
                   )}
                 >
                   <img

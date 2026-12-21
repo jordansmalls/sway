@@ -52,7 +52,7 @@ const Room: React.FC = () => {
           </section>
 
           <div className="space-y-5 sm:space-y-7">
-            <MakeRequest roomId={roomData._id} triggerText="Request a song" />
+            <MakeRequest roomId={roomData._id} triggerText="Request a song" allowExplicit={roomData.allowExplicit} />
             <NowPlaying roomId={roomId} />
             <section aria-labelledby="request-queue-heading">
               <div className="mb-3 space-y-1 px-1">
