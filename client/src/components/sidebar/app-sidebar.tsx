@@ -98,6 +98,13 @@ export function AppSidebar({
       active: location.pathname === "/past-rooms",
     },
     {
+      label: "Tracklists",
+      icon: ListMusic,
+      iconClassName: "text-pink-500 dark:text-icon-indigo",
+      to: "/tracklists",
+      active: location.pathname.startsWith("/tracklists"),
+    },
+    {
       label: "Profile",
       icon: UserIcon,
       iconClassName: "text-[#C39D03]",

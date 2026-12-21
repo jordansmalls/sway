@@ -37,6 +37,7 @@ import CreateRoom from "../pages/rooms/CreateRoom"
 import RoomAdmin from "../pages/rooms/RoomAdmin"
 import NotRoomOwner from "../pages/def/NotRoomOwner"
 import PastRooms from "../pages/rooms/PastRooms"
+import Tracklists from "@/pages/Tracklists"
 
 
 import Home from "../pages/Home"
@@ -96,6 +97,7 @@ export const router = createBrowserRouter(
           <Route path="/not-room-owner" element={<NotRoomOwner />} />
           <Route path="/room/admin/:roomCode" element={<RoomAdmin />} />
           <Route path="/past-rooms" element={<PastRooms />} />
+          <Route path="/tracklists" element={<Tracklists />} />
         </Route>
       </Route>
     </Route>
