@@ -15,7 +15,8 @@ import spotifyRouter from "./routes/spotify.routes";
 import requestRouter from "./routes/request.routes";
 import exportRouter from "./routes/export.routes";
 import analyticsRouter from "./routes/analytics.routes";
-import globalRouter from "./routes/global.routes"
+import globalRouter from "./routes/global.routes";
+import libraryRouter from "./routes/library.routes";
 import demoRouter from "./demo/demo.routes";
 
 export const app = express();
@@ -24,9 +25,17 @@ export const app = express();
 // request metadata and IP-based rate limits accurate without trusting every hop.
 if (config.node_env === "production") app.set("trust proxy", 1);
 
+const defaultJsonParser = express.json();
+
 // Log first so body-parser failures (malformed or oversized JSON) still get a request ID and a completion line.
 app.use(httpLogger);
-app.use(express.json());
+// Library imports parse up to 15mb JSON inside libraryRouter; keep every other route strictly at the 100kb default.
+app.use((req, res, next) => {
+    if (req.path === "/api/library" || req.path.startsWith("/api/library/")) {
+        return next();
+    }
+    return defaultJsonParser(req, res, next);
+});
 app.use(cookieParser());
 app.use(cors(config.cors_options));
 
@@ -44,7 +53,8 @@ app.use("/api/spotify", spotifyRouter);
 app.use("/api/requests", requestRouter);
 app.use("/api/exports", exportRouter);
 app.use("/api/analytics", analyticsRouter);
-app.use("/api/global", globalRouter)
+app.use("/api/global", globalRouter);
+app.use("/api/library", libraryRouter);
 app.use(notFound);
 
 app.use(errorHandler);

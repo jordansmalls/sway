@@ -1,9 +1,11 @@
+import { useState } from "react"
 import {
   CalendarDays,
   CheckCheck,
   CheckCircle2,
   FileDown,
   ListOrdered,
+  Upload,
 } from "lucide-react"
 import { Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, XAxis } from "recharts"
 
@@ -19,6 +21,10 @@ import {
   type GlobalTrack,
   type AnalyticsSong,
 } from "@/api/analytics"
+import { useLibraryTrendsQuery } from "@/api/library"
+import { LibraryTrendsSection } from "@/components/library/library-trends-section"
+import { SeratoImportDialog } from "@/components/library/serato-import-dialog"
+import { Button } from "@/components/ui/button"
 import {
   Card,
   CardContent,
@@ -321,6 +327,7 @@ function SongsTable({
 export default function Insights() {
   const user = useCurrentUser()
   const userId = user?._id ?? ""
+  const [importDialogOpen, setImportDialogOpen] = useState(false)
   const totalsQuery = useAnalyticsTotalsQuery(userId)
   const artistsQuery = useMostPlayedArtistsQuery(userId)
   const requestedSongsQuery = useMostRequestedSongsQuery(userId)
@@ -329,6 +336,7 @@ export default function Insights() {
   const globalTotalsQuery = useGlobalTotalsQuery()
   const globalTracksQuery = useGlobalTracksQuery()
   const globalArtistsQuery = useGlobalArtistsQuery()
+  const libraryTrendsQuery = useLibraryTrendsQuery({ enabled: Boolean(userId) })
 
   const totals = totalsQuery.data
   const globalTotals = globalTotalsQuery.data
@@ -389,14 +397,25 @@ export default function Insights() {
 
   return (
     <>
-        <header className="sticky top-0 z-10 flex h-[60px] shrink-0 items-center gap-2 bg-card">
-          <div className="flex items-center gap-3 px-4 sm:px-6">
+        <header className="sticky top-0 z-10 flex h-[60px] shrink-0 items-center justify-between gap-2 bg-card px-4 sm:px-6">
+          <div className="flex items-center gap-3">
             <SidebarTrigger className="-ml-2" />
             <div className="flex items-center gap-2">
               <FileDown className="size-4 text-pink-500 dark:text-icon-indigo" />
               <span className="text-sm font-semibold">Insights & Exports</span>
             </div>
           </div>
+          {userId ? (
+            <Button
+              size="sm"
+              variant="outline"
+              className="gap-1.5"
+              onClick={() => setImportDialogOpen(true)}
+            >
+              <Upload className="size-3.5" />
+              Import Serato Crates
+            </Button>
+          ) : null}
         </header>
 
         <div className="flex-1 space-y-4 overflow-y-auto overflow-x-hidden p-4">
@@ -547,6 +566,16 @@ export default function Insights() {
                     )}
                   </CardContent>
                 </Card>
+              </section>
+
+              <section className="grid gap-4">
+                <LibraryTrendsSection
+                  trends={libraryTrendsQuery.data?.trends}
+                  isLoading={libraryTrendsQuery.isLoading && Boolean(userId)}
+                  isError={libraryTrendsQuery.isError}
+                  onOpenImport={() => setImportDialogOpen(true)}
+                  compact
+                />
               </section>
 
               <section className="grid gap-4 xl:grid-cols-2">
@@ -711,6 +740,10 @@ export default function Insights() {
             </>
           )}
         </div>
+        <SeratoImportDialog
+          open={importDialogOpen}
+          onOpenChange={setImportDialogOpen}
+        />
     </>
   );
 }

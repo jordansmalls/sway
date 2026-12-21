@@ -4,6 +4,7 @@ import {
   ChartSpline,
   ChevronRight,
   CircleHelp,
+  Disc3,
   FileDown,
   Folder,
   Eye,
@@ -109,6 +110,13 @@ export function AppSidebar({
       iconClassName: "text-pink-500 dark:text-icon-indigo",
       to: "/insights",
       active: location.pathname === "/insights",
+    },
+    {
+      label: "Crates & Library",
+      icon: Disc3,
+      iconClassName: "text-emerald-500 dark:text-emerald-400",
+      to: "/library",
+      active: location.pathname === "/library",
     },
   ]
 
