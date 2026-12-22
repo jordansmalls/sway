@@ -14,6 +14,7 @@ import {
 } from '@/components/ui/dialog';
 import { toast } from 'sonner';
 import { SpinnerButton } from '../buttons/spinner-button';
+import { ExplicitBadge } from '../rooms/explicit-badge';
 import SpotifySearch, { type SpotifySearchTrack } from '../rooms/spotify-search';
 import { getApiErrorMessage } from '@/api/client';
 import {
@@ -26,6 +27,7 @@ interface RequestDialogProps {
   triggerText: string;
   requestedBy: string;
   triggerClassName?: string;
+  allowExplicit?: boolean;
 }
 
 const RequestDialogAdmin = ({
@@ -33,11 +35,13 @@ const RequestDialogAdmin = ({
   triggerText,
   requestedBy,
   triggerClassName,
+  allowExplicit = true,
 }: RequestDialogProps) => {
   const [selectedTrack, setSelectedTrack] = useState<SpotifySearchTrack | null>(null);
   const demo = useDemoSession();
   const [isOpen, setIsOpen] = useState(false);
   const createRequestMutation = useCreateRequestMutation();
+  const selectedTrackBlocked = Boolean(selectedTrack && !allowExplicit && selectedTrack.explicit === true);
 
   const handleTrackSelect = (track: SpotifySearchTrack) => {
     setSelectedTrack(track);
@@ -48,6 +52,7 @@ const RequestDialogAdmin = ({
       toast.error("Choose a track first", { description: "Search for a song and select a result before adding it to the queue." })
       return;
     }
+    if (selectedTrackBlocked) return;
 
     try {
       const { alreadyQueued } = await createRequestMutation.mutateAsync({
@@ -107,21 +112,29 @@ const RequestDialogAdmin = ({
           </DialogHeader>
           <div className="grid gap-4 py-4">
             <div className="grid gap-3">
-              <SpotifySearch onTrackSelect={handleTrackSelect} />
+              <SpotifySearch onTrackSelect={handleTrackSelect} allowExplicit={allowExplicit} />
               {selectedTrack && (
                 <div className="flex items-center gap-3 rounded-lg bg-muted/50 p-3 ring-1 ring-foreground/10">
                   <img
                     src={selectedTrack.albumImage}
                     alt={`Album art for ${selectedTrack.name}`}
-                    className="size-11 rounded-md bg-muted object-cover"
+                    className="size-11 shrink-0 rounded-md bg-muted object-cover"
                   />
                   <div className="flex-1 min-w-0">
-                    <div className="font-medium truncate">
-                      {selectedTrack.name}
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <div className="font-medium truncate">
+                        {selectedTrack.name}
+                      </div>
+                      <ExplicitBadge explicit={selectedTrack.explicit} />
                     </div>
                     <div className="text-sm text-muted-foreground truncate">
                       {selectedTrack.artist}
                     </div>
+                    {selectedTrackBlocked && (
+                      <div className="text-xs text-destructive">
+                        Not allowed in this room
+                      </div>
+                    )}
                   </div>
                 </div>
               )}
@@ -143,7 +156,7 @@ const RequestDialogAdmin = ({
               loadingText="Sending..."
               variant="default"
               className="transition ease-in"
-              disabled={!selectedTrack || createRequestMutation.isPending}
+              disabled={!selectedTrack || selectedTrackBlocked || createRequestMutation.isPending}
             >
               Send Request
             </SpinnerButton>

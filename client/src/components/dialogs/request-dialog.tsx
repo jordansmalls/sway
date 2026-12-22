@@ -17,6 +17,7 @@ import { Label } from '@/components/ui/label';
 import { cn } from '../../lib/utils';
 import { toast } from 'sonner';
 import { SpinnerButton } from '../buttons/spinner-button';
+import { ExplicitBadge } from '../rooms/explicit-badge';
 import SpotifySearch, { type SpotifySearchTrack } from '../rooms/spotify-search';
 import { getApiErrorMessage } from '@/api/client';
 import {
@@ -30,14 +31,16 @@ interface RequestDialogProps {
   classes: string;
   triggerIcon?: React.ReactNode;
   pulsating?: boolean;
+  allowExplicit?: boolean;
 }
 
-const RequestDialog = ({ roomId, triggerText, classes, triggerIcon, pulsating = false }: RequestDialogProps) => {
+const RequestDialog = ({ roomId, triggerText, classes, triggerIcon, pulsating = false, allowExplicit = true }: RequestDialogProps) => {
   const [selectedTrack, setSelectedTrack] = useState<SpotifySearchTrack | null>(null);
   const demo = useDemoSession();
   const [requestedBy, setRequestedBy] = useState('');
   const [isOpen, setIsOpen] = useState(false);
   const createRequestMutation = useCreateRequestMutation();
+  const selectedTrackBlocked = Boolean(selectedTrack && !allowExplicit && selectedTrack.explicit === true);
 
   const handleTrackSelect = (track: SpotifySearchTrack) => {
     setSelectedTrack(track);
@@ -48,6 +51,7 @@ const RequestDialog = ({ roomId, triggerText, classes, triggerIcon, pulsating = 
       toast.error("Oops! You didn't pick a song.", { description: "Please select a song before attempting to send off your request." })
       return;
     }
+    if (selectedTrackBlocked) return;
 
     try {
       const { alreadyQueued } = await createRequestMutation.mutateAsync({
@@ -111,21 +115,29 @@ const RequestDialog = ({ roomId, triggerText, classes, triggerIcon, pulsating = 
           </DialogHeader>
           <div className="grid gap-4 py-4">
             <div className="grid gap-3">
-              <SpotifySearch onTrackSelect={handleTrackSelect} />
+              <SpotifySearch onTrackSelect={handleTrackSelect} allowExplicit={allowExplicit} />
               {selectedTrack && (
                 <div className="flex items-center gap-3 rounded-lg bg-muted/50 p-3 ring-1 ring-foreground/10">
                   <img
                     src={selectedTrack.albumImage}
                     alt={`Album art for ${selectedTrack.name}`}
-                    className="size-11 rounded-md bg-muted object-cover"
+                    className="size-11 shrink-0 rounded-md bg-muted object-cover"
                   />
                   <div className="flex-1 min-w-0">
-                    <div className="font-medium truncate">
-                      {selectedTrack.name}
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <div className="font-medium truncate">
+                        {selectedTrack.name}
+                      </div>
+                      <ExplicitBadge explicit={selectedTrack.explicit} />
                     </div>
                     <div className="text-sm text-muted-foreground truncate">
                       {selectedTrack.artist}
                     </div>
+                    {selectedTrackBlocked && (
+                      <div className="text-xs text-destructive">
+                        Not allowed in this room
+                      </div>
+                    )}
                   </div>
                 </div>
               )}
@@ -159,7 +171,7 @@ const RequestDialog = ({ roomId, triggerText, classes, triggerIcon, pulsating = 
               loadingText="Sending..."
               variant="default"
               className="transition ease-in"
-              disabled={!selectedTrack || createRequestMutation.isPending}
+              disabled={!selectedTrack || selectedTrackBlocked || createRequestMutation.isPending}
             >
               Send Request
             </SpinnerButton>

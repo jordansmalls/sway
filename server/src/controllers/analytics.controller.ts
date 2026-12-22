@@ -226,6 +226,17 @@ const songGroupStage = {
         albumArtUrl: { $first: "$track.albumArtUrl" },
         spotifyLink: { $first: "$track.spotifyLink" },
         spotifyURI: { $first: "$track.spotifyURI" },
+        // Latest known flag: ignore missing/non-bool values so an outage row doesn't erase an earlier flag.
+        // $max compares `at` first and works on MongoDB 5.0, unlike $top.
+        explicit: {
+            $max: {
+                $cond: [
+                    { $eq: [{ $type: "$track.explicit" }, "bool"] },
+                    { at: "$createdAt", value: "$track.explicit" },
+                    null,
+                ],
+            },
+        },
         requestCount: { $sum: 1 },
         playCount: {
             $sum: { $cond: [{ $eq: ["$status", "played"] }, 1, 0] },
@@ -245,6 +256,8 @@ const songProjectStage = {
         albumArtUrl: 1,
         spotifyLink: 1,
         spotifyURI: 1,
+        // Unknown (legacy rows) is left off rather than sent as null
+        explicit: { $ifNull: ["$explicit.value", "$$REMOVE"] },
         requestCount: 1,
         playCount: 1,
         totalVotes: 1,

@@ -2,6 +2,7 @@ import { Check, Loader2, Music2, Plus, TrendingUp } from 'lucide-react';
 import type { CSSProperties } from 'react';
 
 import { useRecommendedTracksQuery, type RecommendationSource, type RecommendedTrack } from '@/api/analytics';
+import { ExplicitBadge } from '@/components/rooms/explicit-badge';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useRecommendedTrackQueue, type RecommendedTrackQueueState } from '@/hooks/use-recommended-track-queue';
@@ -100,7 +101,10 @@ function TrackCard({ track, queueState, onAddToQueue }: TrackCardProps) {
         <div className="grid size-12 shrink-0 place-items-center rounded-lg bg-muted"><Music2 className="size-5 text-muted-foreground" /></div>
       )}
       <div className="min-w-0 flex-1">
-        <div className="truncate text-sm font-medium">{track.title}</div>
+        <div className="flex min-w-0 items-center gap-1.5">
+          <span className="truncate text-sm font-medium">{track.title}</span>
+          <ExplicitBadge explicit={track.explicit} />
+        </div>
         <div className="mt-0.5 truncate text-xs text-muted-foreground">{track.artist}</div>
       </div>
       {track.playCount > 0 && (
@@ -119,7 +123,7 @@ function TrackCard({ track, queueState, onAddToQueue }: TrackCardProps) {
           href={track.spotifyLink}
           target="_blank"
           rel="noreferrer"
-          aria-label={`${track.title} by ${track.artist}, open in Spotify`}
+          aria-label={`${track.title} by ${track.artist}, open in Spotify${track.explicit === true ? ', explicit' : ''}`}
           tabIndex={isCopy ? -1 : undefined}
           onMouseDown={isCopy ? (event) => event.preventDefault() : undefined}
           className={cn(detailsClassName, 'outline-none focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-offset-4 focus-visible:ring-offset-card')}
@@ -162,12 +166,16 @@ type RecommendedTracksProps = {
   roomId: string;
   requestedBy: string;
   active: boolean;
+  allowExplicit?: boolean;
 };
 
-export function RecommendedTracks({ userId, roomId, requestedBy, active }: RecommendedTracksProps) {
+export function RecommendedTracks({ userId, roomId, requestedBy, active, allowExplicit = true }: RecommendedTracksProps) {
   const { data, isLoading } = useRecommendedTracksQuery(userId);
   const { addToQueue, getTrackState } = useRecommendedTrackQueue({ roomId, requestedBy, active });
-  const tracks = data?.tracks ?? [];
+  const sourceTracks = data?.tracks ?? [];
+  // Unknown stays visible; the server checks it when it's queued.
+  const tracks = sourceTracks.filter((track) => allowExplicit || track.explicit !== true);
+  const allFilteredOut = !isLoading && sourceTracks.length > 0 && tracks.length === 0;
   const half = Math.ceil(tracks.length / 2);
 
   return (
@@ -178,6 +186,10 @@ export function RecommendedTracks({ userId, roomId, requestedBy, active }: Recom
       </div>
       {isLoading ? (
         <div className="grid gap-3 px-4 sm:grid-cols-3"><Skeleton className="h-[74px] rounded-xl" /><Skeleton className="h-[74px] rounded-xl" /><Skeleton className="h-[74px] rounded-xl" /></div>
+      ) : allFilteredOut ? (
+        <p className="px-4 py-3 text-xs text-muted-foreground">
+          No clean recommendations right now. Explicit songs are turned off in this room.
+        </p>
       ) : (
         <div className="relative flex w-full min-w-0 flex-col overflow-hidden">
           <RecommendationRow tracks={tracks.slice(0, half)} getTrackState={getTrackState} onAddToQueue={addToQueue} />

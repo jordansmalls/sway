@@ -7,6 +7,7 @@ import type { QueueRequest } from '@/api/types';
 import { useCurrentUserQuery } from '@/api/users';
 import { AppLoading } from '@/components/app-loading';
 import { TracklistExportDropdown } from '@/components/dropdowns/tracklist-export-dropdown';
+import { ExplicitBadge } from '@/components/rooms/explicit-badge';
 import Footer from '@/components/footer';
 import { Button } from '@/components/ui/button';
 import { useDemoSession } from '@/components/demo/demo-context';
@@ -183,7 +184,10 @@ function TrackRow({ track, index }: { track: QueueRequest; index: number }) {
           )}
         </div>
         <div className="min-w-0">
-          <div className="truncate text-sm font-semibold">{track.title}</div>
+          <div className="flex min-w-0 items-center gap-1.5">
+            <div className="truncate text-sm font-semibold">{track.title}</div>
+            <ExplicitBadge explicit={track.explicit} />
+          </div>
           <div className="mt-0.5 truncate text-xs text-muted-foreground">{track.artist}</div>
           <div className="mt-1 flex items-center gap-2 text-[11px] text-muted-foreground sm:hidden">
             {playedAt ? <span>{playedAt}</span> : null}
