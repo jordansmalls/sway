@@ -112,16 +112,11 @@ export const createRequest = async (req: ExpressRequest, res: Response, next: Ne
         // When the room blocks explicit songs, only a track Spotify confirmed clean gets in (D4).
         // Rejections return before any write, vote, or emit; checkQueueCapacity only reads counts.
         let blocksExplicit = room.allowExplicit === false;
-        const unavailableExplicitResponse = () => res.status(503).json({
-            success: false,
-            error: "Service Unavailable",
-            message: "We couldn't check this song right now, please try again shortly.",
-        });
         const rejectExplicit = (explicit: boolean | undefined) => {
             if (!blocksExplicit || explicit === false) return undefined;
             return explicit
                 ? res.status(422).json({ success: false, error: "Unprocessable Entity: explicit track", message: "This room isn't accepting explicit songs." })
-                : unavailableExplicitResponse();
+                : res.status(503).json({ success: false, error: "Service Unavailable", message: "We couldn't check this song right now, please try again shortly." });
         };
         const existing = await Request.findOne(filter).select("track");
         if (!existing) {
@@ -215,7 +210,7 @@ export const createRequest = async (req: ExpressRequest, res: Response, next: Ne
             if ("response" in outcome) return outcome.response;
             if (attempt === 0) metadata ??= await resolveRequestTrack(outcome.resolveInput);
         }
-        return unavailableExplicitResponse();
+        throw new Error("Queue admission retry exhausted");
     } catch (err) {
         next(err);
     }
