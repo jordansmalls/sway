@@ -95,5 +95,5 @@ const identifyRoomOwner = async (req: Request, res: Response, next: NextFunction
     next();
 };
 
-export { protect, optionalProtect, identifyRoomOwner };
+export { protect, optionalProtect, identifyRoomOwner, resolveSession };
 export type { SessionUser };

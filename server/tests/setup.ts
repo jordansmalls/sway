@@ -66,6 +66,7 @@ beforeAll(async () => {
     // Connect to the in-memory database
     await mongoose.connect(uri);
     await (await import("../src/models/vote.model")).default.init();
+    await (await import("../src/models/room-visit.model")).default.init();
 });
 
 afterAll(async () => {

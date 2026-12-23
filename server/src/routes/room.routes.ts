@@ -29,7 +29,7 @@ router.post("/", protect, djLimiter, createRoom);
  * @route   POST /api/rooms/join
  * @access  PUBLIC
  */
-router.post("/join", joinRoom);
+router.post("/join", ensureGuestId, joinRoom);
 
 /**
  * @desc    End a Room/Make a Room Inactive
@@ -71,7 +71,7 @@ router.delete("/:roomId", protect, djLimiter, deleteRoom);
  * @route   GET /api/rooms/:roomCode
  * @access  PUBLIC
  */
-router.get("/:roomCode", fetchRoomDetails);
+router.get("/:roomCode", ensureGuestId, fetchRoomDetails);
 
 /**
  * @desc    Fetch Room's Requests (with spotify links + URIs)

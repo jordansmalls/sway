@@ -1,5 +1,6 @@
 import type { Request as ExpressRequest, Response } from "express";
 import Vote from "../models/vote.model";
+import RoomVisit from "../models/room-visit.model";
 import User from "../models/user.model";
 import validator from "validator";
 import Room from "../models/room.model";
@@ -280,7 +281,9 @@ export const deleteAccount = async (req: ExpressRequest, res: Response) => {
             });
         }
 
-        await Vote.deleteMany({ roomId: { $in: await Room.find({ roomCreator: user._id }).distinct("_id") } });
+        const ownedRoomIds = await Room.find({ roomCreator: user._id }).distinct("_id");
+        await Vote.deleteMany({ roomId: { $in: ownedRoomIds } });
+        await RoomVisit.deleteMany({ roomId: { $in: ownedRoomIds } });
         user.active = false;
         await user.save();
 
@@ -440,6 +443,8 @@ export const fetchUserInactiveRooms = async (req: ExpressRequest, res: Response)
             return {
                 ...room,
                 allowExplicit: room.allowExplicit ?? true,
+                uniqueGuests: room.uniqueGuests ?? 0,
+                peakConcurrentGuests: room.peakConcurrentGuests ?? 0,
                 requestsPlayed: counts?.requestsPlayed ?? 0,
                 requestsTotal: counts?.requestsTotal ?? 0,
             };

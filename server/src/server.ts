@@ -9,6 +9,7 @@ import { startDemoCleanup } from "./demo/demo.model";
 import Vote from "./models/vote.model";
 import Request from "./models/request.model";
 import Room from "./models/room.model";
+import RoomVisit from "./models/room-visit.model";
 
 const start = async () => {
     validateRuntimeConfig();
@@ -17,6 +18,7 @@ const start = async () => {
     await Request.init();
     await Room.init();
     await Vote.init();
+    await RoomVisit.init();
     startDemoCleanup();
 
     // Start the Express server

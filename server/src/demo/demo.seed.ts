@@ -34,7 +34,7 @@ export function seedDemo() {
         hasActiveRoom: true, hasUsername: true, active: true, admin: false, createdAt, updatedAt: createdAt };
     const room = { _id: `demo-room-${suffix}`, roomCode: `DEMO-${suffix.toUpperCase()}`, roomName: "The Sway Demo",
         roomDescription: "Your room. Your rhythm. Try requesting a track, voting for a favorite, or stepping behind the decks.",
-        roomCreator: user._id, active: true, allowExplicit: true, isDemo: true, createdAt, updatedAt: createdAt };
+        roomCreator: user._id, active: true, allowExplicit: true, liveGuests: 24, uniqueGuests: 38, peakConcurrentGuests: 29, isDemo: true, createdAt, updatedAt: createdAt };
     // Keep the five active songs independent of the sample played tracklist.
     const requests = [...demoQueueTracks, ...demoSeedTracks.slice(5, 8)].map((track, index) => {
         const request = demoRequest(track, room._id, ["Alex", "Sam", "Taylor", "Jordan"][index % 4]!, 9 - index);

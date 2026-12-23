@@ -21,9 +21,11 @@ import {
   Search,
   TrendingDown,
   TrendingUp,
+  Users,
 } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
+import { useRoomRealtime } from "@/hooks/use-room-realtime"
 import { ChartContainer, ChartTooltip, ChartTooltipContent } from "@/components/ui/chart"
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -308,15 +310,27 @@ function ActiveRoomCard() {
   })
   const room = summaryQuery.data?.activeRoom
 
+  useRoomRealtime(room?._id ?? "", room?.roomCode ?? "", { role: "dj" })
+
   return (
     <div className="flex min-h-[294px] flex-col rounded-lg border bg-card p-4">
       <div className="flex items-center justify-between">
         <span className="text-sm font-medium">Active room</span>
         {room ? (
-          <span className="flex items-center gap-1.5 rounded-full border border-emerald-500/20 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-emerald-600 dark:text-emerald-400">
-            <span className="size-1.5 animate-pulse rounded-full bg-emerald-500" />
-            Live
-          </span>
+          <div className="flex items-center gap-2">
+            <span
+              className="inline-flex items-center gap-1 rounded-full border bg-muted/40 px-2 py-0.5 text-[11px] font-medium tabular-nums text-muted-foreground"
+              title={`${room.liveGuests.toLocaleString()} live now · ${room.uniqueGuests.toLocaleString()} unique joined · ${room.peakConcurrentGuests.toLocaleString()} peak`}
+            >
+              <Users className="size-3" />
+              {room.liveGuests.toLocaleString()} live
+              {room.uniqueGuests > room.liveGuests ? ` · ${room.uniqueGuests.toLocaleString()} joined` : ""}
+            </span>
+            <span className="flex items-center gap-1.5 rounded-full border border-emerald-500/20 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-emerald-600 dark:text-emerald-400">
+              <span className="size-1.5 animate-pulse rounded-full bg-emerald-500" />
+              Live
+            </span>
+          </div>
         ) : null}
       </div>
 

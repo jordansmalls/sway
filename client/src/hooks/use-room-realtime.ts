@@ -4,6 +4,7 @@ import { useQueryClient } from "@tanstack/react-query"
 import { roomKeys } from "@/api/rooms"
 import { removeRequestFromRoomCache, requestKeys, upsertRequestInRoomCache } from "@/api/requests"
 import type { SongRequest } from "@/api/types"
+import { applyPresenceToRoomCaches } from "@/lib/room-presence"
 import {
   joinRoom,
   onReconnect,
@@ -13,13 +14,18 @@ import {
   onRequestPlaying,
   onRequestUpdated,
   onRoomEnded,
+  onRoomPresence,
   onRoomUpdated,
+  type RoomPresencePayload,
+  type RoomRole,
 } from "@/lib/socket"
 
 type RoomRealtimeOptions = {
+  role?: RoomRole
   onRequestCreated?: (request: SongRequest) => void
   onRequestPlaying?: (request: SongRequest) => void
   onRoomEnded?: () => void
+  onPresenceChange?: (presence: RoomPresencePayload) => void
 }
 
 /**
@@ -28,9 +34,13 @@ type RoomRealtimeOptions = {
  */
 export function useRoomRealtime(roomId: string, roomCode: string, options: RoomRealtimeOptions = {}) {
   const queryClient = useQueryClient()
+  const role = options.role ?? "guest"
   const handleRequestCreated = useEffectEvent((request: SongRequest) => options.onRequestCreated?.(request))
   const handleRequestPlaying = useEffectEvent((request: SongRequest) => options.onRequestPlaying?.(request))
   const handleRoomEnded = useEffectEvent(() => options.onRoomEnded?.())
+  const handlePresenceChange = useEffectEvent((presence: RoomPresencePayload) =>
+    options.onPresenceChange?.(presence)
+  )
 
   useEffect(() => {
     if (!roomId) return
@@ -53,13 +63,21 @@ export function useRoomRealtime(roomId: string, roomCode: string, options: RoomR
       }
 
     const unsubscribes = [
-      joinRoom(roomId),
+      joinRoom(roomId, role),
       onReconnect(() => { invalidateRoom(); invalidateRequests() }),
       onRoomUpdated(({ roomId: eventRoomId }) => { if (eventRoomId === roomId) invalidateRoom() }),
       onRoomEnded(({ roomId: eventRoomId }) => {
         if (eventRoomId !== roomId) return
         invalidateRoom()
         handleRoomEnded()
+      }),
+      onRoomPresence((presence) => {
+        if (presence.roomId !== roomId) return
+        applyPresenceToRoomCaches(queryClient, presence, {
+          detailKey: roomCode ? roomKeys.detail(roomCode) : undefined,
+          activeSummaryKey: roomKeys.activeSummary(),
+        })
+        handlePresenceChange(presence)
       }),
       onRequestCreated(forThisRoom((request) => { syncRequest(request); handleRequestCreated(request) })),
       onRequestUpdated(forThisRoom(syncRequest)),
@@ -73,5 +91,5 @@ export function useRoomRealtime(roomId: string, roomCode: string, options: RoomR
     ]
 
     return () => unsubscribes.forEach((unsubscribe) => unsubscribe())
-  }, [queryClient, roomCode, roomId])
+  }, [queryClient, role, roomCode, roomId])
 }

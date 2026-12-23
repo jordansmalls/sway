@@ -28,6 +28,8 @@ type ActiveRoomStatusResponse = {
 type InactiveRoomsResponse = {
   success: true
   inactiveRooms: (Room & {
+    uniqueGuests: number
+    peakConcurrentGuests: number
     requestsPlayed: number
     requestsTotal: number
   })[]

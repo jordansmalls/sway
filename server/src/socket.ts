@@ -3,10 +3,21 @@ import { Server as HttpServer } from "http";
 import { Server, Socket } from "socket.io";
 import { initSocketIO } from "./controllers/request.controller.js";
 import { logger } from "./config/logger.js";
+import { parseCookieHeader } from "./utils/parse-cookies.js";
+import { isValidGuestId } from "./middlewares/guest.middleware.js";
+import { resolveSession } from "./middlewares/auth.middleware.js";
+import {
+    createRoomPresenceTracker,
+    setActivePresenceTracker,
+} from "./services/room-presence.js";
 
 const allowedOrigins = [config.frontend_url];
 
-export const initSocket = (httpServer: HttpServer): Server => {
+export type InitSocketOptions = {
+    presenceThrottleMs?: number;
+};
+
+export const initSocket = (httpServer: HttpServer, options: InitSocketOptions = {}): Server => {
     const io = new Server(httpServer, {
         cors: {
             origin: allowedOrigins,
@@ -22,25 +33,48 @@ export const initSocket = (httpServer: HttpServer): Server => {
     // Attach to legacy controller if needed
     initSocketIO(io);
 
+    const presence = createRoomPresenceTracker({
+        io,
+        throttleMs: options.presenceThrottleMs,
+    });
+    setActivePresenceTracker(presence);
+
+    const originalClose = io.close.bind(io);
+    io.close = ((cb?: (err?: Error) => void) => {
+        presence.dispose();
+        setActivePresenceTracker(undefined);
+        return originalClose(cb);
+    }) as typeof io.close;
+
     // Connection Handler
     io.on("connection", (socket: Socket) => {
-        const changeRoom = async (action: "join" | "leave", roomId: unknown) => {
-            if (typeof roomId !== "string" || !/^[a-fA-F0-9]{24}$/.test(roomId)) {
-                return;
-            }
+        const cookies = parseCookieHeader(socket.handshake.headers.cookie);
+        const guestId = isValidGuestId(cookies.sway_guest)
+            ? cookies.sway_guest.toLowerCase()
+            : null;
+        const jwtToken = typeof cookies.jwt === "string" && cookies.jwt ? cookies.jwt : null;
 
-            try {
-                await socket[action](`room-${roomId}`);
-            } catch {
-                socket.emit("room:error", { message: "Unable to change room subscription." });
-            }
+        let resolvedUserIdPromise: Promise<string | null> | undefined;
+        const getUserId = (): Promise<string | null> => {
+            if (!jwtToken) return Promise.resolve(null);
+            resolvedUserIdPromise ??= resolveSession(jwtToken)
+                .then(({ user }) => (user ? String(user._id) : null))
+                .catch(() => null);
+            return resolvedUserIdPromise;
         };
 
-        socket.on("join-room", (roomId: unknown) => changeRoom("join", roomId));
-        socket.on("leave-room", (roomId: unknown) => changeRoom("leave", roomId));
+        const identity = { guestId, getUserId };
+
+        socket.on("join-room", (payload: unknown) => {
+            void presence.handleJoin(socket, payload, identity);
+        });
+        socket.on("leave-room", (roomId: unknown) => {
+            void presence.handleLeave(socket, roomId);
+        });
 
         // Room updates are emitted only by server controllers.
         socket.on("disconnect", () => {
+            presence.handleDisconnect(socket);
             logger.debug({ socketId: socket.id }, "Socket disconnected");
         });
     });
