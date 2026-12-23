@@ -1,105 +1,92 @@
+import type { ComponentType } from "react"
 import {
-    createBrowserRouter,
-    createRoutesFromElements,
-    Navigate,
-    Route,
- } from "react-router-dom"
-
+  createBrowserRouter,
+  createRoutesFromElements,
+  Navigate,
+  Route,
+} from "react-router-dom"
 
 import App from "../App"
-import ProtectedRoute from "./protected-route"
-import PublicOnlyRoute from "./public-only-route"
-import { AppLayout } from "@/components/sidebar/app-layout"
-import { PrivacyPolicy } from "../pages/def/PrivacyPolicy"
-import { TermsAndConditions } from "../pages/def/TermsAndConditions"
-import Room from "../pages/rooms/Room"
-import JoinRoom from "../pages/rooms/JoinRoom"
-import RoomDisplay from "../pages/rooms/RoomDisplay"
-import Tracklist from "../pages/rooms/Tracklist"
-import RoomEnded from "../pages/rooms/RoomEnded"
-import Profile from "../pages/Profile"
+import { AppLoading } from "@/components/app-loading"
 
-// auth
-import Login from "../pages/auth/Login"
-import Signup from "../pages/auth/Signup"
-import ForgotPassword from "../pages/auth/ForgotPassword"
-import ResetPassword from "../pages/auth/ResetPassword"
+const lazyDefault = (loader: () => Promise<{ default: ComponentType }>) => async () => {
+  const { default: Component } = await loader()
+  return { Component }
+}
 
+const lazyNamed =
+  <K extends string>(loader: () => Promise<Record<K, ComponentType>>, key: K) =>
+  async () => {
+    const mod = await loader()
+    return { Component: mod[key] }
+  }
 
-
-// protected routes
-import CreateUsername from "../pages/auth/CreateUsername"
-import Insights from "@/pages/Insights"
-import Library from "@/pages/Library"
-import Dashboard from "@/pages/Dashboard"
-import Settings from '../pages/auth/Settings';
-import CreateRoom from "../pages/rooms/CreateRoom"
-import RoomAdmin from "../pages/rooms/RoomAdmin"
-import NotRoomOwner from "../pages/def/NotRoomOwner"
-import PastRooms from "../pages/rooms/PastRooms"
-import Tracklists from "@/pages/Tracklists"
-
-
-import Home from "../pages/Home"
-import Demo from "../pages/Demo"
-import DemoExperience from "../pages/DemoExperience"
-import NotFound from "../pages/def/NotFound"
-
-
+// Shared lazy route modules reused across normal and demo trees
+const lazyAppLayout = lazyNamed(() => import("@/components/sidebar/app-layout"), "AppLayout")
+const lazyRoom = lazyDefault(() => import("../pages/rooms/Room"))
+const lazyRoomAdmin = lazyDefault(() => import("../pages/rooms/RoomAdmin"))
+const lazyRoomDisplay = lazyDefault(() => import("../pages/rooms/RoomDisplay"))
+const lazyTracklist = lazyDefault(() => import("../pages/rooms/Tracklist"))
 
 export const router = createBrowserRouter(
   createRoutesFromElements(
-    <Route path="/" element={<App />}>
-      <Route path="*" element={<NotFound />} />
-      <Route path="/terms-and-conditions" element={<TermsAndConditions />} />
-      <Route path="/privacy-policy" element={<PrivacyPolicy />} />
-      <Route path="/forgot-password" element={<ForgotPassword />} />
-      <Route path="/reset-password" element={<ResetPassword />} />
-      <Route path="/demo" element={<Demo />} />
-      <Route element={<DemoExperience />}>
+    <Route path="/" element={<App />} hydrateFallbackElement={<AppLoading />}>
+      <Route path="*" lazy={lazyDefault(() => import("../pages/def/NotFound"))} />
+      <Route
+        path="/terms-and-conditions"
+        lazy={lazyNamed(() => import("../pages/def/TermsAndConditions"), "TermsAndConditions")}
+      />
+      <Route
+        path="/privacy-policy"
+        lazy={lazyNamed(() => import("../pages/def/PrivacyPolicy"), "PrivacyPolicy")}
+      />
+      <Route path="/forgot-password" lazy={lazyDefault(() => import("../pages/auth/ForgotPassword"))} />
+      <Route path="/reset-password" lazy={lazyDefault(() => import("../pages/auth/ResetPassword"))} />
+      <Route path="/demo" lazy={lazyDefault(() => import("../pages/Demo"))} />
+      <Route lazy={lazyDefault(() => import("../pages/DemoExperience"))}>
         <Route path="/demo/dj" element={null} />
         <Route path="/demo/guest" element={null} />
-        <Route path="/demo/room/:roomCode" element={<Room />} />
-        <Route path="/demo/room/:roomCode/display" element={<RoomDisplay />} />
-        <Route path="/demo/:roomCode/tracklist" element={<Tracklist />} />
-        <Route element={<AppLayout />}>
-          <Route path="/demo/room/admin/:roomCode" element={<RoomAdmin />} />
+        <Route path="/demo/room/:roomCode" lazy={lazyRoom} />
+        <Route path="/demo/room/:roomCode/display" lazy={lazyRoomDisplay} />
+        <Route path="/demo/:roomCode/tracklist" lazy={lazyTracklist} />
+        <Route lazy={lazyAppLayout}>
+          <Route path="/demo/room/admin/:roomCode" lazy={lazyRoomAdmin} />
         </Route>
       </Route>
 
-      <Route path="/room/:roomCode" element={<Room />} />
-      <Route path="/room/:roomCode/display" element={<RoomDisplay />} />
-      <Route path="/join-room" element={<JoinRoom />} />
+      <Route path="/room/:roomCode" lazy={lazyRoom} />
+      <Route path="/room/:roomCode/display" lazy={lazyRoomDisplay} />
+      <Route path="/join-room" lazy={lazyDefault(() => import("../pages/rooms/JoinRoom"))} />
 
-      <Route path="/room-ended" element={<RoomEnded />} />
-      <Route path="/:roomCode/tracklist" element={<Tracklist />} />
-      <Route path="/:username" element={<Profile />} />
+      <Route path="/room-ended" lazy={lazyDefault(() => import("../pages/rooms/RoomEnded"))} />
+      <Route path="/:roomCode/tracklist" lazy={lazyTracklist} />
+      <Route path="/:username" lazy={lazyDefault(() => import("../pages/Profile"))} />
 
-      <Route element={<PublicOnlyRoute />}>
-        <Route index element={<Home />} />
-        <Route path="/login" element={<Login />} />
-        <Route path="/signup" element={<Signup />} />
+      <Route lazy={lazyDefault(() => import("./public-only-route"))}>
+        <Route index lazy={lazyDefault(() => import("../pages/Home"))} />
+        <Route path="/login" lazy={lazyDefault(() => import("../pages/auth/Login"))} />
+        <Route path="/signup" lazy={lazyDefault(() => import("../pages/auth/Signup"))} />
       </Route>
 
       {/* protected routes */}
-      <Route element={<ProtectedRoute />}>
-        <Route path="/username" element={<CreateUsername />} />
-        <Route element={<AppLayout />}>
-          <Route path="/dashboard" element={<Dashboard />} />
+      <Route lazy={lazyDefault(() => import("./protected-route"))}>
+        <Route path="/username" lazy={lazyDefault(() => import("../pages/auth/CreateUsername"))} />
+        <Route lazy={lazyAppLayout}>
+          <Route path="/dashboard" lazy={lazyDefault(() => import("@/pages/Dashboard"))} />
           <Route
             path="/dashboard-test"
             element={<Navigate to="/dashboard" replace />}
           />
-          <Route path="/insights" element={<Insights />} />
-          <Route path="/library" element={<Library />} />
-          <Route path="/create-room" element={<CreateRoom />} />
-          <Route path="/settings" element={<Settings />} />
-          <Route path="/not-room-owner" element={<NotRoomOwner />} />
-          <Route path="/room/admin/:roomCode" element={<RoomAdmin />} />
-          <Route path="/past-rooms" element={<PastRooms />} />
-          <Route path="/tracklists" element={<Tracklists />} />
+          <Route path="/insights" lazy={lazyDefault(() => import("@/pages/Insights"))} />
+          <Route path="/library" lazy={lazyDefault(() => import("@/pages/Library"))} />
+          <Route path="/create-room" lazy={lazyDefault(() => import("../pages/rooms/CreateRoom"))} />
+          <Route path="/settings" lazy={lazyDefault(() => import("../pages/auth/Settings"))} />
+          <Route path="/not-room-owner" lazy={lazyDefault(() => import("../pages/def/NotRoomOwner"))} />
+          <Route path="/room/admin/:roomCode" lazy={lazyRoomAdmin} />
+          <Route path="/past-rooms" lazy={lazyDefault(() => import("../pages/rooms/PastRooms"))} />
+          <Route path="/tracklists" lazy={lazyDefault(() => import("@/pages/Tracklists"))} />
         </Route>
       </Route>
     </Route>
   )
-);
+)
