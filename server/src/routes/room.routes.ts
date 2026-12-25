@@ -8,6 +8,7 @@ import {
     endRoom,
     deleteRoom,
     fetchRoomDetails,
+    fetchRoomQrPng,
     fetchRoomRequests,
     fetchRoomPlayedRequests,
     fetchUserLatestRooms,
@@ -65,6 +66,13 @@ router.put("/:roomId", protect, djLimiter, updateRoom);
  * @access  PRIVATE
  */
 router.delete("/:roomId", protect, djLimiter, deleteRoom);
+
+/**
+ * @desc    Fetch a Room's QR code as a PNG image
+ * @route   GET /api/rooms/:roomCode/qr.png
+ * @access  PUBLIC
+ */
+router.get("/:roomCode/qr.png", fetchRoomQrPng);
 
 /**
  * @desc    Fetch Room Details

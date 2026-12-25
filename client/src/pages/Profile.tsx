@@ -2,14 +2,8 @@ import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { BadgeCheck, ChevronLeft, Grid3X3, Headphones, Music2, Radio } from 'lucide-react';
 
-import {
-  useAnalyticsTotalsQuery,
-  useMostPlayedSongsQuery,
-  useMostRequestedSongsQuery,
-  useMostUpvotedSongsQuery,
-  type AnalyticsSong,
-} from '@/api/analytics';
-import { useCurrentUserQuery, useFetchUserIdQuery } from '@/api/users';
+import { type AnalyticsSong } from '@/api/analytics';
+import { useCurrentUserQuery, usePublicProfileQuery } from '@/api/users';
 import { cn } from '@/lib/utils';
 import { SwayLogo } from '@/components/sway-logo';
 import NotFound from './def/NotFound';
@@ -26,34 +20,33 @@ export default function Profile() {
   const { username = '' } = useParams();
   const [activeTab, setActiveTab] = useState<ProfileTab>('requested');
   const currentUserQuery = useCurrentUserQuery();
-  const userIdQuery = useFetchUserIdQuery(username);
-  const userId = userIdQuery.data?.userId ?? '';
-  const totalsQuery = useAnalyticsTotalsQuery(userId);
-  const requestedQuery = useMostRequestedSongsQuery(userId);
-  const playedQuery = useMostPlayedSongsQuery(userId);
-  const upvotedQuery = useMostUpvotedSongsQuery(userId);
+  const profileQuery = usePublicProfileQuery(username);
 
-  if (userIdQuery.isError) return <NotFound />;
+  if (profileQuery.isError) return <NotFound />;
+
+  const isLoadingProfile = profileQuery.isLoading;
+  const displayUsername = profileQuery.data?.user.username ?? username;
+  const songs = profileQuery.data?.songs;
 
   const content = {
     requested: {
-      songs: requestedQuery.data?.songs,
-      loading: requestedQuery.isLoading,
+      songs: songs?.mostRequested,
+      loading: isLoadingProfile,
       metric: (song: AnalyticsSong) => `${song.requestCount} requests`,
     },
     played: {
-      songs: playedQuery.data?.songs,
-      loading: playedQuery.isLoading,
+      songs: songs?.mostPlayed,
+      loading: isLoadingProfile,
       metric: (song: AnalyticsSong) => `${song.playCount} plays`,
     },
     upvoted: {
-      songs: upvotedQuery.data?.songs,
-      loading: upvotedQuery.isLoading,
+      songs: songs?.mostUpvoted,
+      loading: isLoadingProfile,
       metric: (song: AnalyticsSong) => `${song.totalVotes} votes`,
     },
   }[activeTab];
 
-  const totals = totalsQuery.data;
+  const totals = profileQuery.data?.totals;
   const isAuthenticated = Boolean(currentUserQuery.data?.user);
   const isResolvingSession = currentUserQuery.isLoading;
   const backHref = isAuthenticated
@@ -86,20 +79,20 @@ export default function Profile() {
             <div
               className="size-[88px] rounded-full bg-gradient-to-br from-violet-500 via-fuchsia-500 to-orange-400 shadow-sm sm:size-28"
               role="img"
-              aria-label={`${username}'s profile picture`}
+              aria-label={`${displayUsername}'s profile picture`}
             />
             <div className="min-w-0">
               <div className="mb-3 flex min-w-0 items-center gap-1.5">
-                <h1 className="truncate text-base font-semibold sm:text-lg">{username}</h1>
+                <h1 className="truncate text-base font-semibold sm:text-lg">{displayUsername}</h1>
                 <BadgeCheck
                   className="size-4 shrink-0 fill-blue-500 text-white sm:size-[18px]"
                   aria-label="Verified profile"
                 />
               </div>
               <div className="grid grid-cols-3 gap-2 text-left">
-                <ProfileStat label="Rooms" value={totals?.roomsHosted} loading={totalsQuery.isLoading} />
-                <ProfileStat label="Requests" value={totals?.requestsReceived} loading={totalsQuery.isLoading} />
-                <ProfileStat label="Played" value={totals?.requestsPlayed} loading={totalsQuery.isLoading} />
+                <ProfileStat label="Rooms" value={totals?.roomsHosted} loading={isLoadingProfile} />
+                <ProfileStat label="Requests" value={totals?.requestsReceived} loading={isLoadingProfile} />
+                <ProfileStat label="Played" value={totals?.requestsPlayed} loading={isLoadingProfile} />
               </div>
             </div>
           </div>

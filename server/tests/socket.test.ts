@@ -76,4 +76,15 @@ describe("Socket payload boundaries", () => {
         await client.timeout(2000).emitWithAck("barrier");
         expect(broadcast).not.toHaveBeenCalled();
     });
+
+    it("delivers request:deleted payloads with roomId and requestId to joined room subscribers", async () => {
+        client.emit("join-room", roomId);
+        await vi.waitFor(() => expect(peer.rooms.has(`room-${roomId}`)).toBe(true));
+
+        const received = new Promise((resolve) => client.once("request:deleted", resolve));
+        const requestId = "abcdef0123456789abcdef01";
+        io.to(`room-${roomId}`).emit("request:deleted", { roomId, requestId });
+
+        expect(await received).toEqual({ roomId, requestId });
+    });
 });

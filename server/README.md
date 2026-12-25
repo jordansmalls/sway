@@ -187,8 +187,9 @@ Prefix: `/api/requests`.
 | --- | --- | --- | --- |
 | POST | `/` | Public | `roomId`, optional `requestedBy`, and `track`; returns `request` with `201`, or `200` and `alreadyQueued: true` when the track is already in the queue |
 | PUT | `/vote` | Public | `requestId`; upvote a request. A repeat vote returns `alreadyVoted: true` without counting |
-| PUT | `/:requestId/mark-playing` | Private, room owner | Start playing a request; returns `request` |
-| PUT | `/:requestId/mark-played` | Private, room owner | Finish a playing request; returns `request` |
+| PUT | `/:requestId/mark-playing` | Private, room owner | Start playing a request; returns `request`, `changed`, and `demoted` |
+| PUT | `/:requestId/mark-played` | Private, room owner | Finish a playing request; returns `request`, `changed`, and `demoted` |
+| PUT | `/:requestId/undo-playing` | Private, room owner | Revert a playing request back to pending (or delete a synthetic replay row) and restore any demoted track; returns `request`, `changed`, `deleted`, and `restored` |
 | DELETE | `/:requestId/delete` | Private, room owner | Remove a request and its votes |
 | GET | `/:roomId/requests` | Public | `requests` ordered by votes |
 | GET | `/:requestId` | Public | One `request` |

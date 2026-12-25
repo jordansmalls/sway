@@ -1,5 +1,4 @@
 import {
-  useIsMutating,
   useMutation,
   useQuery,
   useQueryClient,
@@ -19,18 +18,40 @@ import type {
 import {
   requestKeys,
   optimisticallyUpdateRequest,
+  removeRequestFromCaches,
   upsertRequestInRoomCache,
   type RequestAction,
+  type RequestScope,
   type RequestsResponse,
 } from "./request-cache"
-export { requestKeys, getSongRequestRoomId, sortRequestsForQueue, upsertRequestInRoomCache, removeRequestFromRoomCache } from "./request-cache"
+export {
+  requestKeys,
+  getSongRequestRoomId,
+  sortRequestsForQueue,
+  upsertRequestInRoomCache,
+  removeRequestFromRoomCache,
+  type RequestScope,
+  type UpsertRequestOptions,
+} from "./request-cache"
 
 type RequestResponse = {
   success: true
   message?: string
+  changed?: boolean
   alreadyVoted?: boolean
   alreadyQueued?: boolean
   request: SongRequest
+  demoted?: SongRequest[]
+}
+
+export type UndoPlayingResponse = {
+  success: true
+  message: string
+  changed: boolean
+  deleted: boolean
+  request: SongRequest | null
+  removedRequestId?: string
+  restored: SongRequest | null
 }
 
 export type CreateRequestInput = {
@@ -104,6 +125,14 @@ export async function markRequestPlayed({ requestId }: RequestIdInput) {
   return data
 }
 
+export async function undoRequestPlaying({ requestId }: RequestIdInput) {
+  const { data } = await apiClient.put<UndoPlayingResponse>(
+    `/api/requests/${encodeURIComponent(requestId)}/undo-playing`,
+    { requestId }
+  )
+  return data
+}
+
 export async function removeRequest({ requestId }: RequestIdInput) {
   const { data } = await apiClient.delete<ApiMessageResponse>(
     `/api/requests/${encodeURIComponent(requestId)}/delete`,
@@ -112,9 +141,10 @@ export async function removeRequest({ requestId }: RequestIdInput) {
   return data
 }
 
-export async function getRequestsByRoom(roomId: string) {
+export async function getRequestsByRoom(roomId: string, scope?: RequestScope) {
   const { data } = await apiClient.get<RequestsResponse>(
-    `/api/requests/${encodeURIComponent(roomId)}/requests`
+    `/api/requests/${encodeURIComponent(roomId)}/requests`,
+    scope === "active" ? { params: { scope } } : undefined
   )
   return data
 }
@@ -134,45 +164,45 @@ export async function filterRequests({ roomId, status }: FilterRequestsInput) {
   return data
 }
 
-function useInvalidateRequests() {
+function useInvalidateDjSummaries() {
   const queryClient = useQueryClient()
   return async () => {
-    // The last mutation refreshes the queue. Earlier completions must not
-    // replace another mutation's optimistic changes with an older response.
+    // Only the last in-flight mutation refreshes DJ summary/analytics views.
     if (queryClient.isMutating({ mutationKey: requestKeys.all }) > 1) return
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: analyticsKeys.all }),
-      queryClient.invalidateQueries({ queryKey: requestKeys.all }),
-      queryClient.invalidateQueries({ queryKey: roomKeys.all }),
+      queryClient.invalidateQueries({ queryKey: roomKeys.activeSummary() }),
     ])
   }
 }
 
 export function useCreateRequestMutation() {
   const queryClient = useQueryClient()
-  const invalidateRequests = useInvalidateRequests()
   return useMutation({
     mutationKey: requestKeys.all,
     mutationFn: createRequest,
     onMutate: async (input) => {
       await queryClient.cancelQueries({ queryKey: requestKeys.all })
-      const existing = queryClient.getQueryData<RequestsResponse>(requestKeys.byRoom(input.roomId))?.requests.find(
+      const cachedRequests =
+        queryClient.getQueryData<RequestsResponse>(requestKeys.byRoom(input.roomId))?.requests ??
+        queryClient.getQueryData<RequestsResponse>(requestKeys.byRoom(input.roomId, "active"))?.requests
+      const existing = cachedRequests?.find(
         (item) => item.track.spotifyTrackId === input.track.id && ["pending", "playing"].includes(item.status)
       )
       return existing ? optimisticallyUpdateRequest(queryClient, existing._id, "vote") : undefined
     },
     onError: (_error, _input, rollback) => rollback?.(),
-    onSuccess: ({ request }) => upsertRequestInRoomCache(queryClient, request),
-    onSettled: invalidateRequests,
+    onSuccess: ({ request }) => upsertRequestInRoomCache(queryClient, request, { authoritative: true }),
   })
 }
 
 function useRequestActionMutation<T extends RequestResponse | ApiMessageResponse>(
   mutationFn: (input: RequestIdInput) => Promise<T>,
-  action: RequestAction
+  action: RequestAction,
+  options?: { invalidateDjSummaries?: boolean }
 ) {
   const queryClient = useQueryClient()
-  const invalidateRequests = useInvalidateRequests()
+  const invalidateDjSummaries = useInvalidateDjSummaries()
   return useMutation({
     mutationKey: requestKeys.all,
     mutationFn,
@@ -181,35 +211,73 @@ function useRequestActionMutation<T extends RequestResponse | ApiMessageResponse
       return optimisticallyUpdateRequest(queryClient, requestId, action)
     },
     onError: (_error, _input, rollback) => rollback?.(),
-    onSuccess: (data) => {
-      if ("request" in data) upsertRequestInRoomCache(queryClient, data.request)
+    onSuccess: (data, variables) => {
+      if (action === "delete") {
+        removeRequestFromCaches(queryClient, variables.requestId)
+        return
+      }
+      if ("request" in data) {
+        upsertRequestInRoomCache(queryClient, data.request, { authoritative: true })
+        if ("demoted" in data && Array.isArray(data.demoted)) {
+          for (const demoted of data.demoted) {
+            upsertRequestInRoomCache(queryClient, demoted, { authoritative: true })
+          }
+        }
+      }
     },
-    onSettled: invalidateRequests,
+    onSettled: options?.invalidateDjSummaries ? invalidateDjSummaries : undefined,
   })
 }
 
 export function useUpvoteRequestMutation() {
-  return useRequestActionMutation(upvoteRequest, "vote")
+  return useRequestActionMutation(upvoteRequest, "vote", { invalidateDjSummaries: false })
 }
 
 export function useMarkRequestPlayingMutation() {
-  return useRequestActionMutation(markRequestPlaying, "playing")
+  return useRequestActionMutation(markRequestPlaying, "playing", { invalidateDjSummaries: true })
 }
 
 export function useMarkRequestPlayedMutation() {
-  return useRequestActionMutation(markRequestPlayed, "played")
+  return useRequestActionMutation(markRequestPlayed, "played", { invalidateDjSummaries: true })
+}
+
+export function useUndoRequestPlayingMutation() {
+  const queryClient = useQueryClient()
+  const invalidateDjSummaries = useInvalidateDjSummaries()
+  return useMutation({
+    mutationKey: requestKeys.all,
+    mutationFn: undoRequestPlaying,
+    onMutate: async ({ requestId }) => {
+      await queryClient.cancelQueries({ queryKey: requestKeys.all })
+      return optimisticallyUpdateRequest(queryClient, requestId, "undo-playing")
+    },
+    onError: (_error, _input, rollback) => rollback?.(),
+    onSuccess: (data) => {
+      if (data.removedRequestId) removeRequestFromCaches(queryClient, data.removedRequestId)
+      if (data.request) upsertRequestInRoomCache(queryClient, data.request, { authoritative: true })
+      if (data.restored) upsertRequestInRoomCache(queryClient, data.restored, { authoritative: true })
+    },
+    onSettled: invalidateDjSummaries,
+  })
 }
 
 export function useRemoveRequestMutation() {
-  return useRequestActionMutation(removeRequest, "delete")
+  return useRequestActionMutation(removeRequest, "delete", { invalidateDjSummaries: true })
 }
 
-export function useRequestsByRoomQuery(roomId: string) {
-  const pendingMutations = useIsMutating({ mutationKey: requestKeys.all })
+export type RequestsByRoomQueryOptions = {
+  scope?: RequestScope
+}
+
+export function useRequestsByRoomQuery(
+  roomId: string,
+  options?: RequestsByRoomQueryOptions
+) {
+  const scope = options?.scope
   return useQuery({
-    queryKey: requestKeys.byRoom(roomId),
-    queryFn: () => getRequestsByRoom(roomId),
-    enabled: roomId.length > 0 && pendingMutations === 0,
+    queryKey: requestKeys.byRoom(roomId, scope),
+    queryFn: () => getRequestsByRoom(roomId, scope),
+    enabled: roomId.length > 0,
   })
 }
 

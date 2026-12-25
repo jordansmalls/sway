@@ -9,6 +9,7 @@ import {
     fetchUserHasActiveRoom,
     fetchUserInactiveRooms,
     fetchUserId,
+    fetchPublicProfile,
 } from "../controllers/user.controller";
 import { djLimiter } from "../middlewares/rate-limiters/dj.limiter";
 import { publicReadLimiter } from "../middlewares/rate-limiters/public-read.limiter";
@@ -72,5 +73,12 @@ router.get("/:userId/inactive", protect, djLimiter, fetchUserInactiveRooms);
  * @access  PUBLIC
  */
 router.get("/:username/id", publicReadLimiter, fetchUserId);
+
+/**
+ * @desc    Fetch Public Profile with totals and top songs
+ * @route   GET /api/users/:username/profile
+ * @access  PUBLIC
+ */
+router.get("/:username/profile", publicReadLimiter, fetchPublicProfile);
 
 export default router;

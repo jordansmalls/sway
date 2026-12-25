@@ -19,7 +19,7 @@ const validateAnalyticsUser = async (userId: string): Promise<any> => {
         };
     }
 
-    const user = await User.findById(userId).select("_id");
+    const user = await User.findById(userId).select("_id").lean();
 
     if (!user) {
         return {
@@ -81,18 +81,24 @@ export const requestActivity = async (req: any, res: any) => {
     const range = String(req.query.range ?? "30d") as keyof typeof requestActivityRanges | "all";
 
     try {
-        const validation = await validateAnalyticsUser(userId);
+        let targetUserId = req.user._id;
 
-        if (validation.status) {
-            return res.status(validation.status).json(validation.body);
-        }
+        if (req.user._id.toString() !== userId) {
+            const validation = await validateAnalyticsUser(userId);
 
-        if (req.user._id.toString() !== userId && !req.user.admin) {
-            return res.status(403).json({
-                success: false,
-                error: "Forbidden: not authorized",
-                message: "You are not authorized to view these analytics.",
-            });
+            if (validation.status) {
+                return res.status(validation.status).json(validation.body);
+            }
+
+            if (!req.user.admin) {
+                return res.status(403).json({
+                    success: false,
+                    error: "Forbidden: not authorized",
+                    message: "You are not authorized to view these analytics.",
+                });
+            }
+
+            targetUserId = validation.user._id;
         }
 
         const fixedRangeConfig = range === "all" ? null : requestActivityRanges[range];
@@ -105,7 +111,7 @@ export const requestActivity = async (req: any, res: any) => {
             });
         }
 
-        const roomIds = await fetchUserRoomIds(validation.user._id);
+        const roomIds = await fetchUserRoomIds(targetUserId);
         const endDate = new Date();
         let interval: "day" | "week" | "month";
         let rawStartDate: Date;
@@ -289,6 +295,146 @@ const aggregateSongsForUser = async (userId: any, match: any, sort: any, limit =
     ]);
 };
 
+export interface AnalyticsSummaryData {
+    totals: {
+        roomsHosted: number;
+        requestsReceived: number;
+        requestsPlayed: number;
+    };
+    mostPlayedArtists: Array<{ artist: string; playCount: number }>;
+    mostRequestedSongs: any[];
+    mostPlayedSongs: any[];
+    mostUpvotedSongs: any[];
+}
+
+export const fetchAnalyticsSummaryForUser = async (
+    userId: mongoose.Types.ObjectId | string,
+    options: { includeArtists?: boolean } = {},
+): Promise<AnalyticsSummaryData> => {
+    const { includeArtists = true } = options;
+    const roomIds = await fetchUserRoomIds(userId);
+    const roomsHosted = roomIds.length;
+
+    if (!roomsHosted) {
+        return {
+            totals: {
+                roomsHosted: 0,
+                requestsReceived: 0,
+                requestsPlayed: 0,
+            },
+            mostPlayedArtists: [],
+            mostRequestedSongs: [],
+            mostPlayedSongs: [],
+            mostUpvotedSongs: [],
+        };
+    }
+
+    const facetStages: Record<string, any[]> = {
+        totals: [
+            {
+                $group: {
+                    _id: null,
+                    requestsReceived: { $sum: 1 },
+                    requestsPlayed: {
+                        $sum: { $cond: [{ $eq: ["$status", "played"] }, 1, 0] },
+                    },
+                },
+            },
+        ],
+        mostRequestedSongs: [
+            songGroupStage,
+            { $sort: { requestCount: -1, totalVotes: -1, title: 1 } },
+            { $limit: 10 },
+            songProjectStage,
+        ],
+        mostPlayedSongs: [
+            { $match: { status: "played" } },
+            songGroupStage,
+            { $sort: { playCount: -1, totalVotes: -1, title: 1 } },
+            { $limit: 10 },
+            songProjectStage,
+        ],
+        mostUpvotedSongs: [
+            songGroupStage,
+            { $sort: { totalVotes: -1, requestCount: -1, title: 1 } },
+            { $limit: 10 },
+            songProjectStage,
+        ],
+    };
+
+    if (includeArtists) {
+        facetStages.mostPlayedArtists = [
+            { $match: { status: "played" } },
+            {
+                $group: {
+                    _id: "$track.artist",
+                    playCount: { $sum: 1 },
+                },
+            },
+            { $sort: { playCount: -1, _id: 1 } },
+            { $limit: 5 },
+            {
+                $project: {
+                    _id: 0,
+                    artist: "$_id",
+                    playCount: 1,
+                },
+            },
+        ];
+    }
+
+    const [result] = await Request.aggregate([
+        { $match: { roomId: { $in: roomIds } } },
+        { $facet: facetStages },
+    ]);
+
+    const totalsRow = result?.totals?.[0];
+
+    return {
+        totals: {
+            roomsHosted,
+            requestsReceived: totalsRow?.requestsReceived ?? 0,
+            requestsPlayed: totalsRow?.requestsPlayed ?? 0,
+        },
+        mostPlayedArtists: result?.mostPlayedArtists ?? [],
+        mostRequestedSongs: result?.mostRequestedSongs ?? [],
+        mostPlayedSongs: result?.mostPlayedSongs ?? [],
+        mostUpvotedSongs: result?.mostUpvotedSongs ?? [],
+    };
+};
+
+/**
+ * @desc    Consolidated analytics summary for a user (totals, top artists, top songs)
+ * @route   GET /api/analytics/:userId/summary
+ * @access  PUBLIC
+ */
+
+export const analyticsSummary = async (req: any, res: any) => {
+    const { userId } = req.params;
+
+    try {
+        const validation = await validateAnalyticsUser(userId);
+
+        if (validation.status) {
+            return res.status(validation.status).json(validation.body);
+        }
+
+        const summary = await fetchAnalyticsSummaryForUser(validation.user._id);
+
+        return res.status(200).json({
+            success: true,
+            ...summary,
+        });
+    } catch (err) {
+        req.log.error({ err }, "There was an error fetching analytics summary");
+        return res.status(500).json({
+            success: false,
+            error: "Internal Server Error",
+            message: "We're having trouble, please try again soon.",
+        });
+    }
+};
+
 /**
  * @desc    10 Most Requested Songs
  * @route   GET /api/analytics/:userId/most-requested-songs
@@ -344,7 +490,7 @@ export const mostPlayedSongs = async (req: any, res: any) => {
         const songs = await aggregateSongsForUser(
             validation.user._id,
             { status: "played" },
-            { requestCount: -1, totalVotes: -1, title: 1 },
+            { playCount: -1, totalVotes: -1, title: 1 },
         );
 
         return res.status(200).json({

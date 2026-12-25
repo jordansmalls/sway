@@ -50,9 +50,6 @@ const RoomAdmin = () => {
     onRequestCreated: (request) => {
       toast.success('You Have a New Request!', { description: `${request.track.title} by ${request.track.artist}` });
     },
-    onRequestPlaying: (request) => {
-      toast.success('Now Playing:', { description: `${request.track.title} by ${request.track.artist}` });
-    },
     onRoomEnded: () => {
       toast.info("Party's over.", { description: 'This room is now over, feel free to check out the tracklist.' });
       navigate(demo ? `/demo/${roomCode}/tracklist` : '/dashboard');

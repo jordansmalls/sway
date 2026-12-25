@@ -3,7 +3,7 @@ import { useQueryClient } from "@tanstack/react-query"
 
 import { roomKeys } from "@/api/rooms"
 import { removeRequestFromRoomCache, requestKeys, upsertRequestInRoomCache } from "@/api/requests"
-import type { SongRequest } from "@/api/types"
+import type { Room, SongRequest } from "@/api/types"
 import { applyPresenceToRoomCaches } from "@/lib/room-presence"
 import {
   joinRoom,
@@ -19,6 +19,12 @@ import {
   type RoomPresencePayload,
   type RoomRole,
 } from "@/lib/socket"
+
+type RoomDetailsCache = {
+  success: true
+  message?: string
+  roomDetails: Room
+}
 
 type RoomRealtimeOptions = {
   role?: RoomRole
@@ -50,12 +56,8 @@ export function useRoomRealtime(roomId: string, roomCode: string, options: RoomR
       queryClient.invalidateQueries({ queryKey: requestKeys.byRoom(roomId) })
       queryClient.invalidateQueries({ queryKey: roomKeys.requests(roomCode) })
     }
-    // Our own in-flight mutations settle the cache themselves; skip echoes until then.
-    const isMutating = () => queryClient.isMutating({ mutationKey: requestKeys.all }) > 0
     const syncRequest = (request: SongRequest) => {
-      if (isMutating()) return
       upsertRequestInRoomCache(queryClient, request)
-      invalidateRequests()
     }
     const forThisRoom = (callback: (request: SongRequest) => void) =>
       ({ roomId: eventRoomId, request }: { roomId: string; request: SongRequest }) => {
@@ -65,7 +67,27 @@ export function useRoomRealtime(roomId: string, roomCode: string, options: RoomR
     const unsubscribes = [
       joinRoom(roomId, role),
       onReconnect(() => { invalidateRoom(); invalidateRequests() }),
-      onRoomUpdated(({ roomId: eventRoomId }) => { if (eventRoomId === roomId) invalidateRoom() }),
+      onRoomUpdated(({ roomId: eventRoomId, room }) => {
+        if (eventRoomId !== roomId) return
+        const detailKey = roomKeys.detail(roomCode)
+        const existing = queryClient.getQueryData<RoomDetailsCache>(detailKey)
+        if (!existing?.roomDetails) {
+          invalidateRoom()
+          return
+        }
+        queryClient.setQueryData<RoomDetailsCache>(detailKey, (current) => {
+          if (!current?.roomDetails) return current
+          return {
+            ...current,
+            roomDetails: {
+              ...current.roomDetails,
+              ...(room.roomName !== undefined ? { roomName: room.roomName } : {}),
+              ...(room.roomDescription !== undefined ? { roomDescription: room.roomDescription } : {}),
+              ...(room.allowExplicit !== undefined ? { allowExplicit: room.allowExplicit } : {}),
+            },
+          }
+        })
+      }),
       onRoomEnded(({ roomId: eventRoomId }) => {
         if (eventRoomId !== roomId) return
         invalidateRoom()
@@ -83,10 +105,9 @@ export function useRoomRealtime(roomId: string, roomCode: string, options: RoomR
       onRequestUpdated(forThisRoom(syncRequest)),
       onRequestPlaying(forThisRoom((request) => { syncRequest(request); handleRequestPlaying(request) })),
       onRequestPlayed(forThisRoom(syncRequest)),
-      onRequestDeleted(({ requestId }) => {
-        if (isMutating()) return
+      onRequestDeleted(({ roomId: eventRoomId, requestId }) => {
+        if (eventRoomId && eventRoomId !== roomId) return
         removeRequestFromRoomCache(queryClient, roomId, requestId)
-        invalidateRequests()
       }),
     ]
 

@@ -19,7 +19,6 @@ import {
   MoreVertical,
   Plus,
   Search,
-  TrendingDown,
   TrendingUp,
   Users,
 } from "lucide-react"
@@ -27,6 +26,13 @@ import {
 import { Button } from "@/components/ui/button"
 import { useRoomRealtime } from "@/hooks/use-room-realtime"
 import { ChartContainer, ChartTooltip, ChartTooltipContent } from "@/components/ui/chart"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
 import { SidebarTrigger } from "@/components/ui/sidebar"
@@ -36,20 +42,47 @@ import { NumberTicker } from "@/registry/magicui/number-ticker"
 import { useCurrentUser } from "@/api/users"
 import { useActiveRoomSummaryQuery, useLatestRoomsQuery } from "@/api/rooms"
 import {
-  useAnalyticsTotalsQuery,
+  useAnalyticsSummaryQuery,
   useGlobalTracksQuery,
-  useMostRequestedSongsQuery,
   useRequestActivityQuery,
+  type AnalyticsSong,
   type AnalyticsTotals,
   type GlobalTrack,
+  type RequestActivityRange,
 } from "@/api/analytics"
 
-const stats = [
+const songActivityDateFormatter = new Intl.DateTimeFormat("en", {
+  month: "short",
+  day: "numeric",
+  year: "numeric",
+})
+
+const activityAxisDateFormatter = new Intl.DateTimeFormat("en", {
+  month: "short",
+  day: "numeric",
+  timeZone: "UTC",
+})
+
+const REQUEST_ACTIVITY_RANGES: { value: RequestActivityRange; label: string }[] = [
+  { value: "7d", label: "Past week" },
+  { value: "30d", label: "Past 30 days" },
+  { value: "90d", label: "Past 90 days" },
+  { value: "6m", label: "Past 6 months" },
+  { value: "1y", label: "Past year" },
+  { value: "all", label: "All time" },
+]
+
+const stats: {
+  label: string
+  getDescription: (totals?: AnalyticsTotals) => string
+  getBadge?: (totals?: AnalyticsTotals) => string | null
+  icon: typeof CalendarDays
+  getValue: (totals: AnalyticsTotals) => number
+  decimalPlaces: number
+}[] = [
   {
     label: "Rooms Hosted",
     getDescription: () => "Events with measurable request activity.",
-    getChange: () => "42%",
-    up: true,
     icon: CalendarDays,
     getValue: (totals: AnalyticsTotals) => totals.roomsHosted,
     decimalPlaces: 0,
@@ -57,8 +90,6 @@ const stats = [
   {
     label: "Requests Received",
     getDescription: () => "Total requests received all time.",
-    getChange: () => "13%",
-    up: true,
     icon: CheckCheck,
     getValue: (totals: AnalyticsTotals) => totals.requestsReceived,
     decimalPlaces: 0,
@@ -71,13 +102,10 @@ const stats = [
         : 0
       return `You've played ${playedPercent}% of all received requests.`
     },
-    getChange: (totals?: AnalyticsTotals) => {
-      const playedPercent = totals?.requestsReceived
-        ? (totals.requestsPlayed / totals.requestsReceived) * 100
-        : 0
-      return `${Math.round(playedPercent)}%`
+    getBadge: (totals?: AnalyticsTotals) => {
+      if (!totals || totals.requestsReceived <= 0) return null
+      return `${Math.round((totals.requestsPlayed / totals.requestsReceived) * 100)}%`
     },
-    up: true,
     icon: CheckCircle2,
     getValue: (totals: AnalyticsTotals) => totals.requestsPlayed,
     decimalPlaces: 0,
@@ -85,8 +113,6 @@ const stats = [
   {
     label: "Average Requests per Room",
     getDescription: () => "How engaged your audiences are.",
-    getChange: () => "37%",
-    up: true,
     icon: ListOrdered,
     getValue: (totals: AnalyticsTotals) =>
       totals.roomsHosted > 0
@@ -105,41 +131,45 @@ function StatCards({
 }) {
   return (
     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-      {stats.map((stat) => (
-        <div key={stat.label} className="flex flex-col gap-3 rounded-lg border bg-muted/30 p-3">
-          <div className="flex items-center justify-between text-sm font-medium text-muted-foreground">
-            <span>{stat.label}</span>
-            <stat.icon className="size-3.5" />
-          </div>
-          <div className="rounded-md border bg-card p-3">
-            <div className="flex items-center justify-between">
-              {isLoading ? (
-                <Skeleton className="h-8 w-20" />
-              ) : (
-                totals ? (
-                  <NumberTicker
-                    value={stat.getValue(totals)}
-                    decimalPlaces={stat.decimalPlaces}
-                    className="text-2xl font-semibold tracking-tight"
-                  />
-                ) : <span className="text-2xl font-semibold tracking-tight">—</span>
-              )}
-              <span className={cn("flex items-center gap-1 text-sm font-medium", stat.up ? "text-emerald-600" : "text-destructive")}>
-                {stat.up ? <TrendingUp className="size-3.5" /> : <TrendingDown className="size-3.5" />}
-                {stat.getChange(totals)}
-              </span>
+      {stats.map((stat) => {
+        const badge = isLoading ? null : stat.getBadge?.(totals) ?? null
+        return (
+          <div key={stat.label} className="flex flex-col gap-3 rounded-lg border bg-muted/30 p-3">
+            <div className="flex items-center justify-between text-sm font-medium text-muted-foreground">
+              <span>{stat.label}</span>
+              <stat.icon className="size-3.5" />
             </div>
-            <p className="mt-2 text-xs text-muted-foreground">
-              {stat.getDescription(totals)}
-            </p>
+            <div className="rounded-md border bg-card p-3">
+              <div className="flex items-center justify-between">
+                {isLoading ? (
+                  <Skeleton className="h-8 w-20" />
+                ) : (
+                  totals ? (
+                    <NumberTicker
+                      value={stat.getValue(totals)}
+                      decimalPlaces={stat.decimalPlaces}
+                      className="text-2xl font-semibold tracking-tight"
+                    />
+                  ) : <span className="text-2xl font-semibold tracking-tight">—</span>
+                )}
+                {badge ? (
+                  <span className="rounded border border-emerald-200 bg-emerald-100 px-1.5 py-0.5 text-xs font-medium tabular-nums text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-300">
+                    {badge}
+                  </span>
+                ) : null}
+              </div>
+              <p className="mt-2 text-xs text-muted-foreground">
+                {stat.getDescription(totals)}
+              </p>
+            </div>
           </div>
-        </div>
-      ))}
+        )
+      })}
     </div>
   )
 }
 
-function TopSongCard({ song }: { song: import("@/api/analytics").AnalyticsSong }) {
+function TopSongCard({ song }: { song: AnalyticsSong }) {
   const content = (
     <figure
       className={cn(
@@ -170,10 +200,14 @@ function TopSongCard({ song }: { song: import("@/api/analytics").AnalyticsSong }
   return song.spotifyLink ? <a href={song.spotifyLink} target="_blank" rel="noreferrer">{content}</a> : content
 }
 
-function TopSongs() {
-  const user = useCurrentUser()
-  const songsQuery = useMostRequestedSongsQuery(user?._id ?? "")
-  const songs = (songsQuery.data?.songs ?? []).slice(0, 12)
+function TopSongs({
+  songs: allSongs,
+  isLoading,
+}: {
+  songs?: AnalyticsSong[]
+  isLoading: boolean
+}) {
+  const songs = (allSongs ?? []).slice(0, 12)
   const splitAt = Math.ceil(songs.length / 2)
   const firstRow = songs.slice(0, splitAt)
   const secondRow = songs.slice(splitAt)
@@ -188,7 +222,7 @@ function TopSongs() {
         <span className="shrink-0 rounded border border-emerald-200 bg-emerald-100 px-1.5 py-0.5 text-xs text-emerald-800">All time</span>
       </div>
 
-      {songsQuery.isLoading ? (
+      {isLoading ? (
         <div className="grid grid-cols-2 gap-3 px-4 sm:grid-cols-3 xl:grid-cols-5">
           {Array.from({ length: 5 }).map((_, index) => <Skeleton key={index} className="h-[74px] rounded-xl" />)}
         </div>
@@ -404,7 +438,7 @@ function ActiveRoomCard() {
               size="sm"
               className="mt-4 h-8 self-end px-3"
             >
-              <Link to={`/room/admin/${room.roomCode}`}>Join?</Link>
+              <Link to={`/room/admin/${room.roomCode}`}>Open Room</Link>
             </Button>
           </div>
         </div>
@@ -426,22 +460,22 @@ function getGlobalTrackCount(track: GlobalTrack) {
 function formatSongActivity(value?: string | null) {
   if (!value) return "—"
 
-  return new Intl.DateTimeFormat("en", {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-  }).format(new Date(value))
+  return songActivityDateFormatter.format(new Date(value))
 }
 
-function MostRequestedSongsTable() {
-  const user = useCurrentUser()
+function MostRequestedSongsTable({
+  personalSongs,
+  isPersonalLoading,
+}: {
+  personalSongs?: AnalyticsSong[]
+  isPersonalLoading: boolean
+}) {
   const [query, setQuery] = useState("")
   const [scope, setScope] = useState<"personal" | "global">("personal")
-  const personalQuery = useMostRequestedSongsQuery(user?._id ?? "")
   const globalQuery = useGlobalTracksQuery()
   const rows = useMemo(() => {
     if (scope === "personal") {
-      return (personalQuery.data?.songs ?? []).map((song) => ({
+      return (personalSongs ?? []).map((song) => ({
         id: song.spotifyTrackId,
         title: song.title,
         artist: song.artist,
@@ -465,11 +499,11 @@ function MostRequestedSongsTable() {
       votes: track.totalVotes ?? 0,
       latestActivity: track.latestPlayedAt ?? track.latestRequestedAt,
     }))
-  }, [globalQuery.data, personalQuery.data, scope])
+  }, [globalQuery.data, personalSongs, scope])
   const filtered = rows.filter((item) =>
     `${item.title} ${item.artist}`.toLowerCase().includes(query.toLowerCase())
   )
-  const isLoading = scope === "personal" ? personalQuery.isLoading : globalQuery.isLoading
+  const isLoading = scope === "personal" ? isPersonalLoading : globalQuery.isLoading
 
   return (
     <div className="overflow-hidden rounded-lg border bg-card">
@@ -539,8 +573,16 @@ function MostRequestedSongsTable() {
 
 function DashboardOverview() {
   const user = useCurrentUser()
-  const totalsQuery = useAnalyticsTotalsQuery(user?._id ?? "")
-  const requestActivityQuery = useRequestActivityQuery(user?._id ?? "", "7d")
+  const userId = user?._id ?? ""
+  const [activityRange, setActivityRange] = useState<RequestActivityRange>("7d")
+  const summaryQuery = useAnalyticsSummaryQuery(userId)
+  const requestActivityQuery = useRequestActivityQuery(userId, activityRange)
+  const isLoadingSummary = summaryQuery.isLoading && Boolean(userId)
+  const totals = summaryQuery.data?.totals
+  const mostRequestedSongs = summaryQuery.data?.mostRequestedSongs
+  const activeRangeLabel =
+    REQUEST_ACTIVITY_RANGES.find((option) => option.value === activityRange)?.label ??
+    "Past week"
   const requestActivity = requestActivityQuery.data?.data ?? []
   const requestActivityTicks = requestActivity.length > 1
     ? [requestActivity[0].date, requestActivity[requestActivity.length - 1].date]
@@ -559,13 +601,52 @@ function DashboardOverview() {
           </p>
         </section>
         <StatCards
-          totals={totalsQuery.data}
-          isLoading={totalsQuery.isLoading && Boolean(user?._id)}
+          totals={totals}
+          isLoading={isLoadingSummary}
         />
-        <TopSongs />
+        <TopSongs
+          songs={mostRequestedSongs}
+          isLoading={isLoadingSummary}
+        />
         <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1.35fr)_minmax(300px,0.65fr)] xl:items-start">
           <div className="flex min-h-[294px] flex-col gap-3 rounded-lg border bg-card p-4">
-            <div className="flex items-center justify-between"><div className="flex items-center gap-2"><span className="text-sm font-medium">Request activity</span><span className="rounded border border-rose-200 bg-rose-50 px-1.5 py-0.5 text-xs text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300">Past week</span></div><Button variant="ghost" size="icon" className="size-7"><MoreVertical className="size-4" /></Button></div>
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <span className="text-sm font-medium">Request activity</span>
+                <span className="rounded border border-rose-200 bg-rose-50 px-1.5 py-0.5 text-xs text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300">
+                  {activeRangeLabel}
+                </span>
+              </div>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="size-7"
+                    aria-label="Select request activity range"
+                  >
+                    <MoreVertical className="size-4" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-40">
+                  <DropdownMenuRadioGroup
+                    value={activityRange}
+                    onValueChange={(value) =>
+                      setActivityRange(value as RequestActivityRange)
+                    }
+                  >
+                    {REQUEST_ACTIVITY_RANGES.map((option) => (
+                      <DropdownMenuRadioItem
+                        key={option.value}
+                        value={option.value}
+                      >
+                        {option.label}
+                      </DropdownMenuRadioItem>
+                    ))}
+                  </DropdownMenuRadioGroup>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </div>
             {requestActivityQuery.isLoading ? (
               <Skeleton className="h-[230px] w-full" />
             ) : (
@@ -594,7 +675,9 @@ function DashboardOverview() {
                     axisLine={false}
                     tickMargin={10}
                     tick={{ fill: "var(--muted-foreground)", fillOpacity: 0.65, fontSize: 11 }}
-                    tickFormatter={(value) => new Intl.DateTimeFormat("en", { month: "short", day: "numeric", timeZone: "UTC" }).format(new Date(`${value}T00:00:00Z`))}
+                    tickFormatter={(value) =>
+                      activityAxisDateFormatter.format(new Date(`${value}T00:00:00Z`))
+                    }
                   />
                   <YAxis
                     allowDecimals={false}
@@ -612,12 +695,15 @@ function DashboardOverview() {
             )}
           </div>
           <RequestConversionCard
-            totals={totalsQuery.data}
-            isLoading={totalsQuery.isLoading && Boolean(user?._id)}
+            totals={totals}
+            isLoading={isLoadingSummary}
           />
         </div>
         <ActiveRoomCard />
-        <MostRequestedSongsTable />
+        <MostRequestedSongsTable
+          personalSongs={mostRequestedSongs}
+          isPersonalLoading={isLoadingSummary}
+        />
       </div>
   )
 }

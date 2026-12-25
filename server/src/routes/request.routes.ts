@@ -3,6 +3,7 @@ import {
     upvoteRequest,
     markRequestPlaying,
     markRequestPlayed,
+    undoRequestPlaying,
     deleteRequest,
     fetchRequestDetails,
     fetchRoomRequests,
@@ -33,6 +34,13 @@ router.put("/:requestId/mark-playing", protect, markRequestPlaying);
  * @access  PRIVATE
  */
 router.put("/:requestId/mark-played", protect, markRequestPlayed);
+
+/**
+ * @desc    Undo Mark Song Request as Playing
+ * @route   PUT /api/requests/:requestId/undo-playing
+ * @access  PRIVATE
+ */
+router.put("/:requestId/undo-playing", protect, undoRequestPlaying);
 
 /**
  * @desc    Remove a Song Request

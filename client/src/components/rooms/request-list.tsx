@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useRef, useState } from 'react';
 import { ThumbsUp, ListMusic } from 'lucide-react';
 import { toast } from 'sonner';
 import { Spinner } from '../ui/spinner';
@@ -11,17 +11,24 @@ import { ExplicitBadge } from './explicit-badge';
 interface Props { roomId: string; }
 
 const RequestList: React.FC<Props> = ({ roomId }) => {
-  const requestsQuery = useRequestsByRoomQuery(roomId);
+  const requestsQuery = useRequestsByRoomQuery(roomId, { scope: 'active' });
   const upvoteMutation = useUpvoteRequestMutation();
+  const inFlightRef = useRef(new Set<string>());
+  const [pendingIds, setPendingIds] = useState<ReadonlySet<string>>(new Set());
   const pending = sortRequestsForQueue(requestsQuery.data?.requests ?? [])
     .filter((request) => request.status === 'pending');
 
   const handleUpvote = async (requestId: string) => {
+    if (inFlightRef.current.has(requestId)) return;
+    inFlightRef.current.add(requestId);
+    setPendingIds(new Set(inFlightRef.current));
     try {
-      const { request, alreadyVoted } = await upvoteMutation.mutateAsync({ requestId });
-      toast.success(alreadyVoted ? 'Already voted' : 'Vote added', { description: `You voted for ${request.track.title} by ${request.track.artist}.` });
+      await upvoteMutation.mutateAsync({ requestId });
     } catch (error) {
       toast.error("Couldn't add your vote", { description: getApiErrorMessage(error, 'Your vote was not saved. Please try again.') });
+    } finally {
+      inFlightRef.current.delete(requestId);
+      setPendingIds(new Set(inFlightRef.current));
     }
   };
 
@@ -41,7 +48,7 @@ const RequestList: React.FC<Props> = ({ roomId }) => {
   return (
     <ol className="space-y-2">
       {pending.map((request, index) => (
-        <RequestItem key={request._id} request={request} position={index + 1} onUpvote={handleUpvote} disabled={upvoteMutation.isPending} />
+        <RequestItem key={request._id} request={request} position={index + 1} onUpvote={handleUpvote} disabled={pendingIds.has(request._id)} />
       ))}
     </ol>
   );

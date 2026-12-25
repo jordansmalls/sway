@@ -7,7 +7,7 @@ import { ExplicitBadge } from './explicit-badge';
 interface NowPlayingProps { roomId: string; }
 
 const NowPlaying: React.FC<NowPlayingProps> = ({ roomId }) => {
-  const requestsQuery = useRequestsByRoomQuery(roomId);
+  const requestsQuery = useRequestsByRoomQuery(roomId, { scope: 'active' });
   const nowPlayingRequest = requestsQuery.data?.requests?.find((request) => request.status === 'playing');
 
   if (requestsQuery.isLoading) {

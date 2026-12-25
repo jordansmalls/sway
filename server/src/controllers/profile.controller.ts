@@ -15,7 +15,7 @@ const validateUser = async (userId: string): Promise<any> => {
         };
     }
 
-    const user = await User.findById(userId).select("_id username createdAt");
+    const user = await User.findById(userId).select("_id username createdAt").lean();
 
     if (!user) {
         return {

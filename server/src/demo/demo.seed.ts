@@ -14,12 +14,15 @@ export function demoRecommendations(scope: "personal" | "global") {
     })).filter((_, index) => index % 2 === (scope === "personal" ? 0 : 1));
 }
 
-export function demoRequest(track: SpotifyCatalogTrack, roomId: string, requestedBy: string, index = 0) {
+export function demoRequest(track: SpotifyCatalogTrack, roomId: string, requestedBy: string | null, index = 0) {
     const createdAt = new Date(Date.now() - index * 120_000).toISOString();
     return {
         _id: `demo-request-${randomBytes(12).toString("hex")}`,
         roomId, status: "pending", votes: 1, playedAt: null as string | null,
-        completedAt: null as string | null, requestedBy, createdAt, updatedAt: createdAt,
+        completedAt: null as string | null, requestedBy: requestedBy as string | null,
+        replayOf: undefined as string | undefined,
+        demotedRequestId: undefined as string | null | undefined,
+        createdAt, updatedAt: createdAt,
         track: { spotifyTrackId: track.id, title: track.name, artist: track.artist,
             albumArtUrl: track.albumImage, spotifyLink: `https://open.spotify.com/track/${track.id}`, spotifyURI: `spotify:track:${track.id}`,
             // Snapshot seed tracks carry no flag, so it stays unknown (undefined) rather than guessed.

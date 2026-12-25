@@ -6,7 +6,7 @@ import mongoose, { isObjectIdOrHexString } from "mongoose";
 import { emitRoomEnded, emitRoomUpdated } from "./request.controller";
 import Request from "../models/request.model";
 import { createSpotifyLink, createSpotifyUriLink } from "../utils/formatters/format.spotify";
-import { generateRoomQr } from "../utils/room.qr";
+import { generateRoomQr, generateRoomQrBuffer } from "../utils/room.qr";
 import { withQueueAdmission } from "../services/guest-votes";
 import { clearRoomPresence, getLiveGuestCount } from "../services/room-presence";
 import type { NextFunction, Request as ExpressRequest, Response } from "express";
@@ -489,6 +489,7 @@ export const fetchRoomDetails = async (req: ExpressRequest<{ roomCode: string }>
             });
         } else {
             const liveGuests = room.active ? getLiveGuestCount(String(room._id)) : 0;
+            const includeQr = String(req.query.includeQr ?? "").toLowerCase() !== "false";
             const roomDetails = {
                 _id: room._id,
                 roomName: room.roomName,
@@ -496,7 +497,7 @@ export const fetchRoomDetails = async (req: ExpressRequest<{ roomCode: string }>
                 roomCode: room.roomCode,
                 roomCreator: room.roomCreator,
                 // Stored images may still encode an old localhost URL.
-                roomQr: await generateRoomQr(room.roomCode),
+                ...(includeQr ? { roomQr: await generateRoomQr(room.roomCode) } : {}),
                 createdAt: room.createdAt,
                 updatedAt: room.updatedAt,
                 active: room.active,
@@ -514,6 +515,48 @@ export const fetchRoomDetails = async (req: ExpressRequest<{ roomCode: string }>
         }
     } catch (err) {
         req.log.error({ err }, "There was an error fetching a room's details");
+        return res.status(500).json({
+            success: false,
+            error: "Internal Server Error",
+            message: "We're having trouble, please try again.",
+        });
+    }
+};
+
+/**
+ * @desc    Fetch a Room's QR code as a PNG image
+ * @route   GET /api/rooms/:roomCode/qr.png
+ * @access  PUBLIC
+ */
+export const fetchRoomQrPng = async (req: ExpressRequest<{ roomCode: string }>, res: Response) => {
+    const roomCode = req.params.roomCode?.trim().toUpperCase();
+
+    try {
+        if (!roomCode) {
+            return res.status(400).json({
+                success: false,
+                error: "Invalid Credentials: missing room code",
+                message: "Room Code is required.",
+            });
+        }
+
+        const room = await Room.findOne({ roomCode });
+
+        if (!room) {
+            return res.status(404).json({
+                success: false,
+                error: "Resource not found",
+                message: "Room not found!",
+            });
+        }
+
+        const qrPng = await generateRoomQrBuffer(room.roomCode);
+
+        res.setHeader("Content-Type", "image/png");
+        res.setHeader("Cache-Control", "public, max-age=86400");
+        return res.status(200).send(qrPng);
+    } catch (err) {
+        req.log.error({ err }, "There was an error fetching a room's QR code");
         return res.status(500).json({
             success: false,
             error: "Internal Server Error",

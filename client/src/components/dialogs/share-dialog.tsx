@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import {
@@ -14,7 +15,8 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import RoomQrCodeAdmin from './room-qr-code-admin';
 import type { Room } from '@/api/types';
-import { Send } from 'lucide-react';
+import { Check, Copy, Send } from 'lucide-react';
+import { toast } from 'sonner';
 import { useDemoSession } from '@/components/demo/demo-context';
 
 
@@ -30,7 +32,21 @@ export function ShareDialog({
   triggerClassName,
 }: ShareDialogProps) {
   const demo = useDemoSession();
-  const shareLink = `https://app.sway.onl/room/${roomCode}`;
+  const [copied, setCopied] = useState(false);
+  const origin = typeof window !== 'undefined' ? window.location.origin : 'https://app.sway.onl';
+  const shareLink = `${origin}/room/${roomCode}`;
+
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(shareLink);
+      setCopied(true);
+      toast.success('Link copied to clipboard');
+      window.setTimeout(() => setCopied(false), 2000);
+    } catch {
+      toast.error('Unable to copy link. Copy it manually instead.');
+    }
+  };
+
   return (
     <Dialog>
       <DialogTrigger asChild>
@@ -43,7 +59,7 @@ export function ShareDialog({
         >
           <Send />
           <span className="hidden sm:inline">Share</span>
-          {/* <span className="sr-only sm:hidden">Share</span> */}
+          <span className="sr-only sm:hidden">Share</span>
         </Button>
       </DialogTrigger>
       <DialogContent className="sm:max-w-md">
@@ -59,8 +75,12 @@ export function ShareDialog({
             <Label htmlFor="link" className="sr-only">
               Link
             </Label>
-            <Input id="link" defaultValue={shareLink} readOnly />
+            <Input id="link" value={shareLink} readOnly />
           </div>
+          <Button type="button" size="sm" variant="outline" onClick={handleCopy}>
+            {copied ? <Check /> : <Copy />}
+            <span>{copied ? 'Copied' : 'Copy Link'}</span>
+          </Button>
         </div>
 
         <div className="text-center">

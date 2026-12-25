@@ -37,6 +37,7 @@ export type RoomEndedPayload = {
 }
 
 export type RequestDeletedPayload = {
+  roomId?: string
   requestId: string
 }
 
@@ -269,8 +270,9 @@ export function onRequestDeleted(callback: (payload: RequestDeletedPayload) => v
   const handler = (payload: RequestDeletedPayload) => {
     const requestId = normalizeId(payload?.requestId)
     if (!requestId) return
+    const roomId = normalizeId(payload?.roomId)
 
-    callback({ requestId })
+    callback(roomId ? { roomId, requestId } : { requestId })
   }
 
   socket.on(socketEvents.requestDeleted, handler)

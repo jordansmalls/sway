@@ -435,4 +435,53 @@ describe("Demo explicit filter", () => {
             message: "We couldn't check this song right now, please try again shortly.",
         });
     });
+
+    it("supports undoing mark-playing in demo mode, restoring previous track and rejecting conflicts", async () => {
+        const demo = await start();
+        const queue = (await readQueue(demo)).body.requests as DemoRequest[];
+        const initialPlaying = queue.find((r) => r.status === "playing")!;
+        const pending = queue.find((r) => r.status === "pending")!;
+
+        const marked = await request(app).put(api(`/requests/${pending._id}/mark-playing`)).set("X-Demo-Token", demo.djToken).expect(200);
+        expect(marked.body.changed).toBe(true);
+        expect(marked.body.demoted).toHaveLength(1);
+        expect(marked.body.demoted[0]._id).toBe(initialPlaying._id);
+        expect(marked.body.request).not.toHaveProperty("demotedRequestId");
+
+        // Guests cannot undo
+        expect((await request(app).put(api(`/requests/${pending._id}/undo-playing`)).set("X-Demo-Token", demo.guestToken)).status).toBe(403);
+
+        // Undo restores initialPlaying and moves pending back to queue
+        const undone = await request(app).put(api(`/requests/${pending._id}/undo-playing`)).set("X-Demo-Token", demo.djToken).expect(200);
+        expect(undone.body).toMatchObject({
+            success: true,
+            changed: true,
+            deleted: false,
+            request: { _id: pending._id, status: "pending", playedAt: null, completedAt: null },
+            restored: { _id: initialPlaying._id, status: "playing", completedAt: null },
+        });
+        expect(undone.body.request).not.toHaveProperty("demotedRequestId");
+
+        // Repeat undo is idempotent
+        const repeat = await request(app).put(api(`/requests/${pending._id}/undo-playing`)).set("X-Demo-Token", demo.djToken).expect(200);
+        expect(repeat.body.changed).toBe(false);
+
+        // Undo a played replay removes the synthetic replay row and restores previous track
+        const played = queue.find((r) => r.status === "played")!;
+        const replay = await request(app).put(api(`/requests/${played._id}/mark-playing`)).set("X-Demo-Token", demo.djToken).expect(200);
+        expect(replay.body.request._id).not.toBe(played._id);
+        expect(replay.body.request.replayOf).toBe(played._id);
+        const undoneReplay = await request(app).put(api(`/requests/${replay.body.request._id}/undo-playing`)).set("X-Demo-Token", demo.djToken).expect(200);
+        expect(undoneReplay.body).toMatchObject({
+            success: true,
+            changed: true,
+            deleted: true,
+            request: null,
+            removedRequestId: replay.body.request._id,
+            restored: { _id: initialPlaying._id, status: "playing" },
+        });
+        const afterQueue = (await readQueue(demo)).body.requests as DemoRequest[];
+        expect(afterQueue.some((r) => r._id === replay.body.request._id)).toBe(false);
+        expect(afterQueue.every((r) => !("demotedRequestId" in r))).toBe(true);
+    });
 });

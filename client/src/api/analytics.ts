@@ -76,6 +76,7 @@ export type AnalyticsSong = {
   albumArtUrl: string
   spotifyLink: string
   spotifyURI: string
+  explicit?: boolean
   requestCount: number
   playCount: number
   totalVotes: number
@@ -87,6 +88,15 @@ export type AnalyticsTotals = {
   roomsHosted: number
   requestsReceived: number
   requestsPlayed: number
+}
+
+export type AnalyticsSummaryResponse = {
+  success: true
+  totals: AnalyticsTotals
+  mostPlayedArtists: AnalyticsArtist[]
+  mostRequestedSongs: AnalyticsSong[]
+  mostPlayedSongs: AnalyticsSong[]
+  mostUpvotedSongs: AnalyticsSong[]
 }
 
 export type RequestActivityRange = "7d" | "30d" | "90d" | "6m" | "1y" | "all"
@@ -179,6 +189,7 @@ export const analyticsKeys = {
   globalRooms: () => [...analyticsKeys.global(), "rooms"] as const,
   globalTotals: () => [...analyticsKeys.global(), "totals"] as const,
   byUser: (userId: string) => [...analyticsKeys.all, userId] as const,
+  summary: (userId: string) => [...analyticsKeys.byUser(userId), "summary"] as const,
   totalRoomsHosted: (userId: string) =>
     [...analyticsKeys.byUser(userId), "total-rooms-hosted"] as const,
   totalRequestsReceived: (userId: string) =>
@@ -251,6 +262,15 @@ export async function getGlobalTotals(): Promise<GlobalTotals> {
     totalRequests: requests.totalRequests,
     totalRooms: rooms.totalRooms,
   }
+}
+
+export async function getAnalyticsSummary(
+  userId: string
+): Promise<AnalyticsSummaryResponse> {
+  const { data } = await apiClient.get<AnalyticsSummaryResponse>(
+    analyticsPath(userId, "summary")
+  )
+  return data
 }
 
 export async function getTotalRoomsHosted(userId: string) {
@@ -341,6 +361,14 @@ export async function getRecommendedTracks(userId: string) {
     analyticsPath(userId, "recommended-tracks")
   )
   return data
+}
+
+export function useAnalyticsSummaryQuery(userId: string) {
+  return useQuery({
+    queryKey: analyticsKeys.summary(userId),
+    queryFn: () => getAnalyticsSummary(userId),
+    enabled: userId.length > 0,
+  })
 }
 
 export function useTotalRoomsHostedQuery(userId: string) {
