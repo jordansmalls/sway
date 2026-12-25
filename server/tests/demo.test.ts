@@ -167,6 +167,34 @@ describe("Isolated room demos", () => {
         expect(resetQueue.filter((r: DemoRequest) => r.status !== "played").map((r: DemoRequest) => r.track.title)).toEqual(defaultQueueTitles);
     });
 
+    it("provides demo room presence parity across active, ended, and reset states", async () => {
+        const demo = await start();
+        const activeDetails = await request(app).get(api(`/rooms/${demo.room.roomCode}`)).set("X-Demo-Token", demo.guestToken).expect(200);
+        expect(activeDetails.body.roomDetails).toMatchObject({
+            liveGuests: 24,
+            uniqueGuests: 38,
+            peakConcurrentGuests: 29,
+        });
+
+        await request(app).put(api("/rooms/end")).set("X-Demo-Token", demo.djToken).send({ roomId: demo.room._id }).expect(200);
+        const endedDetails = await request(app).get(api(`/rooms/${demo.room.roomCode}`)).set("X-Demo-Token", demo.djToken).expect(200);
+        expect(endedDetails.body.roomDetails).toMatchObject({
+            active: false,
+            liveGuests: 0,
+            uniqueGuests: 38,
+            peakConcurrentGuests: 29,
+        });
+
+        await request(app).post("/api/demo/reset").set("X-Demo-Token", demo.djToken).expect(200);
+        const resetDetails = await request(app).get(api(`/rooms/${demo.room.roomCode}`)).set("X-Demo-Token", demo.guestToken).expect(200);
+        expect(resetDetails.body.roomDetails).toMatchObject({
+            active: true,
+            liveGuests: 24,
+            uniqueGuests: 38,
+            peakConcurrentGuests: 29,
+        });
+    });
+
     it("rejects unauthenticated and expired access before cleanup runs", async () => {
         const demo = await start();
         expect((await request(app).get(api(`/rooms/${demo.room.roomCode}`))).status).toBe(401);

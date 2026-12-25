@@ -104,7 +104,7 @@ const InactiveRoomsTable = () => {
           <table className="min-w-full">
             <thead className="bg-muted/40">
               <tr className="border-b border-border">
-                {['Room', 'Code', 'Status', 'Created', 'Play rate', 'Progress'].map((label) => (
+                {['Room', 'Code', 'Status', 'Created', 'Guests', 'Play rate', 'Progress'].map((label) => (
                   <th key={label} className="px-5 py-3 text-left text-xs font-medium text-muted-foreground">{label}</th>
                 ))}
                 <th className="px-5 py-3 text-right text-xs font-medium text-muted-foreground">Actions</th>
@@ -122,6 +122,22 @@ const InactiveRoomsTable = () => {
                   </td>
                   <td className="px-5 py-4 whitespace-nowrap text-sm"><RoomStatusCell status={getRoomStatus(room)} /></td>
                   <td className="px-5 py-4 text-sm text-muted-foreground">{formatDate(room.createdAt)}</td>
+                  <td className="px-5 py-4 whitespace-nowrap text-sm tabular-nums">
+                    {(room.uniqueGuests ?? 0) > 0 || (room.peakConcurrentGuests ?? 0) > 0 ? (
+                      <div>
+                        <div className="font-medium">
+                          {(room.uniqueGuests ?? 0).toLocaleString()}
+                        </div>
+                        {(room.peakConcurrentGuests ?? 0) > 0 ? (
+                          <div className="text-xs text-muted-foreground">
+                            Peak {(room.peakConcurrentGuests ?? 0).toLocaleString()}
+                          </div>
+                        ) : null}
+                      </div>
+                    ) : (
+                      <span className="text-muted-foreground">—</span>
+                    )}
+                  </td>
                   <td className="px-5 py-4 whitespace-nowrap">
                     <span className="font-semibold tabular-nums text-emerald-500">{room.requestsTotal === 0 ? 0 : Math.round((room.requestsPlayed / room.requestsTotal) * 100)}%</span>
                   </td>
@@ -148,7 +164,7 @@ const InactiveRoomsTable = () => {
                 </tr>
               ))}
               {visibleRooms.length === 0 && (
-                <tr><td colSpan={7} className="px-6 py-14 text-center text-sm text-muted-foreground">{search ? 'No rooms match your search.' : 'You currently have no rooms!'}</td></tr>
+                <tr><td colSpan={8} className="px-6 py-14 text-center text-sm text-muted-foreground">{search ? 'No rooms match your search.' : 'You currently have no rooms!'}</td></tr>
               )}
             </tbody>
           </table>

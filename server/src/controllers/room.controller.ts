@@ -1,5 +1,6 @@
 import Vote from "../models/vote.model";
 import Room from "../models/room.model";
+import RoomVisit from "../models/room-visit.model";
 import { getUniqueRoomCode } from "../utils/generate.room.code";
 import mongoose, { isObjectIdOrHexString } from "mongoose";
 import { emitRoomEnded, emitRoomUpdated } from "./request.controller";
@@ -7,6 +8,7 @@ import Request from "../models/request.model";
 import { createSpotifyLink, createSpotifyUriLink } from "../utils/formatters/format.spotify";
 import { generateRoomQr } from "../utils/room.qr";
 import { withQueueAdmission } from "../services/guest-votes";
+import { clearRoomPresence, getLiveGuestCount } from "../services/room-presence";
 import type { NextFunction, Request as ExpressRequest, Response } from "express";
 
 /**
@@ -47,7 +49,7 @@ export const fetchActiveRoomSummary = async (req: ExpressRequest, res: Response)
             roomCreator: req.user!._id,
             active: true,
         })
-            .select("roomName roomDescription roomCode roomCreator active allowExplicit scheduledAt createdAt updatedAt")
+            .select("roomName roomDescription roomCode roomCreator active allowExplicit uniqueGuests peakConcurrentGuests scheduledAt createdAt updatedAt")
             .lean();
 
         if (!activeRoom) {
@@ -84,11 +86,16 @@ export const fetchActiveRoomSummary = async (req: ExpressRequest, res: Response)
         ]);
         const metrics = metricsResult[0];
 
+        const liveGuests = getLiveGuestCount(String(activeRoom._id));
+
         return res.status(200).json({
             success: true,
             activeRoom: {
                 ...activeRoom,
                 allowExplicit: activeRoom.allowExplicit ?? true,
+                liveGuests,
+                uniqueGuests: Math.max(activeRoom.uniqueGuests ?? 0, liveGuests),
+                peakConcurrentGuests: Math.max(activeRoom.peakConcurrentGuests ?? 0, liveGuests),
                 requestsReceived: metrics?.requestsReceived ?? 0,
                 requestsPlayed: metrics?.requestsPlayed ?? 0,
                 requestsWaiting: metrics?.requestsWaiting ?? 0,
@@ -317,6 +324,7 @@ export const joinRoom = async (req: ExpressRequest, res: Response) => {
             roomDescription: room.roomDescription,
             roomCode: room.roomCode,
             allowExplicit: room.allowExplicit,
+            liveGuests: getLiveGuestCount(String(room._id)),
             createdAt: room.createdAt,
         };
 
@@ -368,6 +376,7 @@ export const endRoom = async (req: ExpressRequest, res: Response, next: NextFunc
             throw Object.assign(new Error("Room has already ended."), { status: 409, expose: true });
         }
 
+        clearRoomPresence(String(ended._id));
         emitRoomEnded(roomId);
 
         return res.status(200).json({
@@ -440,6 +449,8 @@ export const deleteRoom = async (req: ExpressRequest<{ roomId: string }>, res: R
         // delete the requests that were created in the room
         await Request.deleteMany({ roomId: room._id });
         await Vote.deleteMany({ roomId: room._id });
+        await RoomVisit.deleteMany({ roomId: room._id });
+        clearRoomPresence(String(room._id));
 
         // return success response
         return res.status(200).json({
@@ -477,6 +488,7 @@ export const fetchRoomDetails = async (req: ExpressRequest<{ roomCode: string }>
                 message: "Room not found!",
             });
         } else {
+            const liveGuests = room.active ? getLiveGuestCount(String(room._id)) : 0;
             const roomDetails = {
                 _id: room._id,
                 roomName: room.roomName,
@@ -489,6 +501,9 @@ export const fetchRoomDetails = async (req: ExpressRequest<{ roomCode: string }>
                 updatedAt: room.updatedAt,
                 active: room.active,
                 allowExplicit: room.allowExplicit,
+                liveGuests,
+                uniqueGuests: Math.max(room.uniqueGuests ?? 0, liveGuests),
+                peakConcurrentGuests: Math.max(room.peakConcurrentGuests ?? 0, liveGuests),
             };
 
             return res.status(200).json({

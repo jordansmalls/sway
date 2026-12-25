@@ -14,6 +14,7 @@ import {
   useGlobalTotalsQuery,
   useGlobalTracksQuery,
   useAnalyticsTotalsQuery,
+  useAttendanceAnalyticsQuery,
   useMostPlayedArtistsQuery,
   useMostPlayedSongsQuery,
   useMostRequestedSongsQuery,
@@ -72,6 +73,17 @@ const globalArtistChartConfig = {
   requests: {
     label: "Requests",
     color: "var(--color-chart-3)",
+  },
+} satisfies ChartConfig
+
+const attendanceChartConfig = {
+  uniqueGuests: {
+    label: "Unique guests",
+    color: "var(--color-chart-2)",
+  },
+  requestsReceived: {
+    label: "Requests",
+    color: "var(--color-chart-1)",
   },
 } satisfies ChartConfig
 
@@ -329,6 +341,7 @@ export default function Insights() {
   const userId = user?._id ?? ""
   const [importDialogOpen, setImportDialogOpen] = useState(false)
   const totalsQuery = useAnalyticsTotalsQuery(userId)
+  const attendanceQuery = useAttendanceAnalyticsQuery(userId)
   const artistsQuery = useMostPlayedArtistsQuery(userId)
   const requestedSongsQuery = useMostRequestedSongsQuery(userId)
   const playedSongsQuery = useMostPlayedSongsQuery(userId)
@@ -384,9 +397,20 @@ export default function Insights() {
           requests: getGlobalCount(artist),
         }
       }) ?? []
+  const attendanceSummary = attendanceQuery.data?.summary
+  const attendanceRooms = (attendanceQuery.data?.rooms ?? []).map((room) => ({
+    room:
+      room.roomName.length > 14
+        ? `${room.roomName.slice(0, 14)}...`
+        : room.roomName,
+    uniqueGuests: room.uniqueGuests,
+    requestsReceived: room.requestsReceived,
+    peakConcurrentGuests: room.peakConcurrentGuests,
+  }))
   const isLoadingTotals = totalsQuery.isLoading && Boolean(userId)
   const hasError =
     totalsQuery.isError ||
+    attendanceQuery.isError ||
     artistsQuery.isError ||
     requestedSongsQuery.isError ||
     playedSongsQuery.isError ||
@@ -563,6 +587,96 @@ export default function Insights() {
                       </div>
                     ) : (
                       <EmptyState message="Request conversion appears once rooms start receiving requests." />
+                    )}
+                  </CardContent>
+                </Card>
+              </section>
+
+              <section className="grid gap-4">
+                <Card>
+                  <CardHeader>
+                    <CardTitle>Audience Turnout &amp; Engagement</CardTitle>
+                    <CardDescription>
+                      Compare unique guests who joined your recent rooms against the
+                      song requests they generated.
+                    </CardDescription>
+                  </CardHeader>
+                  <CardContent>
+                    {attendanceQuery.isLoading && Boolean(userId) ? (
+                      <Skeleton className="h-80 w-full" />
+                    ) : attendanceSummary && attendanceSummary.trackedRooms > 0 ? (
+                      <div className="space-y-4">
+                        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                          <div className="rounded-lg border p-3">
+                            <div className="text-xs text-muted-foreground">
+                              Unique Guests
+                            </div>
+                            <div className="mt-1 text-xl font-semibold tabular-nums">
+                              {formatNumber(attendanceSummary.totalUniqueGuests)}
+                            </div>
+                          </div>
+                          <div className="rounded-lg border p-3">
+                            <div className="text-xs text-muted-foreground">
+                              Avg Guests / Room
+                            </div>
+                            <div className="mt-1 text-xl font-semibold tabular-nums">
+                              {attendanceSummary.averageGuestsPerRoom.toFixed(1)}
+                            </div>
+                          </div>
+                          <div className="rounded-lg border p-3">
+                            <div className="text-xs text-muted-foreground">
+                              Peak Concurrent
+                            </div>
+                            <div className="mt-1 text-xl font-semibold tabular-nums">
+                              {formatNumber(attendanceSummary.highestPeakConcurrent)}
+                            </div>
+                          </div>
+                          <div className="rounded-lg border p-3">
+                            <div className="text-xs text-muted-foreground">
+                              Crowd Engagement
+                            </div>
+                            <div className="mt-1 text-xl font-semibold tabular-nums">
+                              {attendanceSummary.engagementRate}%
+                            </div>
+                            <div className="mt-0.5 text-[11px] text-muted-foreground">
+                              {attendanceSummary.requestsPerGuest.toFixed(2)} req/guest
+                            </div>
+                          </div>
+                        </div>
+                        <ChartContainer
+                          config={attendanceChartConfig}
+                          className="h-72 w-full"
+                        >
+                          <BarChart
+                            data={attendanceRooms}
+                            margin={{ left: 8, right: 8 }}
+                          >
+                            <CartesianGrid vertical={false} />
+                            <XAxis
+                              dataKey="room"
+                              tickLine={false}
+                              axisLine={false}
+                              tickMargin={10}
+                            />
+                            <ChartTooltip
+                              cursor={false}
+                              content={<ChartTooltipContent />}
+                            />
+                            <Bar
+                              dataKey="uniqueGuests"
+                              fill="var(--color-uniqueGuests)"
+                              radius={[6, 6, 2, 2]}
+                            />
+                            <Bar
+                              dataKey="requestsReceived"
+                              fill="var(--color-requestsReceived)"
+                              radius={[6, 6, 2, 2]}
+                            />
+                          </BarChart>
+                        </ChartContainer>
+                      </div>
+                    ) : (
+                      <EmptyState message="Audience turnout and engagement will appear once guests join your rooms." />
                     )}
                   </CardContent>
                 </Card>

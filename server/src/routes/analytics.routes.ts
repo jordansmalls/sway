@@ -14,11 +14,13 @@ import {
     mostUpvotedSongs,
     recommendedTracks,
     requestActivity,
+    roomAttendance,
 } from "../controllers/analytics.controller";
 
 const router = express.Router();
 
 router.get("/:userId/request-activity", protect, djLimiter, requestActivity);
+router.get("/:userId/attendance", protect, djLimiter, roomAttendance);
 
 // The public profile page reads these, so they stay public but rate limited per IP.
 router.use(publicReadLimiter);

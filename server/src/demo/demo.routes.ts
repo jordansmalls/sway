@@ -105,7 +105,13 @@ demoRouter.use("/api", async (req, res) => {
         const roomMatch = path.match(/^\/rooms\/([^/]+)(\/fetch\/(requests|spotify\/played))?$/);
         if (roomMatch) {
             if (!ownRoom(roomMatch[1])) return notFound();
-            if (!roomMatch[2]) return ok({ roomDetails: { ...room, roomQr: await demoDisplayQr() } });
+            if (!roomMatch[2]) return ok({ roomDetails: {
+                ...room,
+                liveGuests: room.active ? (room.liveGuests ?? 24) : 0,
+                uniqueGuests: room.uniqueGuests ?? 38,
+                peakConcurrentGuests: room.peakConcurrentGuests ?? 29,
+                roomQr: await demoDisplayQr(),
+            } });
             const played = roomMatch[3] === "spotify/played";
             const rows = played
                 ? requests.filter((r) => r.status === "played").sort((a, b) => Date.parse(a.playedAt ?? "") - Date.parse(b.playedAt ?? ""))
@@ -146,7 +152,7 @@ demoRouter.use("/api", async (req, res) => {
     if (req.method === "PUT" && path === "/rooms/end") {
         if (!dj()) return fail(res, 403, "Only the DJ can end the demo room.");
         if (!ownRoom(body.roomId)) return notFound();
-        room.active = false; user.hasActiveRoom = false;
+        room.active = false; room.liveGuests = 0; user.hasActiveRoom = false;
         if (await save(session, res)) return ok({ message: "Demo room ended." });
         return;
     }

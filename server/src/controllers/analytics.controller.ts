@@ -2,6 +2,8 @@ import mongoose from "mongoose";
 import User from "../models/user.model";
 import Room from "../models/room.model";
 import Request from "../models/request.model";
+import Vote from "../models/vote.model";
+import { getLiveGuestCount } from "../services/room-presence";
 import { fetchMostPlayedTracks } from "./global.controller";
 import { popularTracks } from "../utils/popular.tracks";
 
@@ -444,6 +446,154 @@ export const recommendedTracks = async (req: any, res: any) => {
             success: false,
             error: "Internal Server Error",
             message: "We're having trouble, please try again soon.",
+        });
+    }
+};
+
+/**
+ * @desc    Room attendance (turnout, peak concurrent) vs request engagement across a DJ's rooms
+ * @route   GET /api/analytics/:userId/attendance
+ * @access  PRIVATE
+ */
+export const roomAttendance = async (req: any, res: any) => {
+    const { userId } = req.params;
+
+    try {
+        const validation = await validateAnalyticsUser(userId);
+
+        if (validation.status) {
+            return res.status(validation.status).json(validation.body);
+        }
+
+        if (req.user._id.toString() !== userId && !req.user.admin) {
+            return res.status(403).json({
+                success: false,
+                error: "Forbidden: not authorized",
+                message: "You are not authorized to view these analytics.",
+            });
+        }
+
+        const rooms = await Room.find({ roomCreator: validation.user._id })
+            .select("roomName roomCode active uniqueGuests peakConcurrentGuests createdAt")
+            .sort({ createdAt: -1 })
+            .lean();
+
+        if (!rooms.length) {
+            return res.status(200).json({
+                success: true,
+                summary: {
+                    totalUniqueGuests: 0,
+                    averageGuestsPerRoom: 0,
+                    highestPeakConcurrent: 0,
+                    engagementRate: 0,
+                    requestsPerGuest: 0,
+                    trackedRooms: 0,
+                },
+                rooms: [],
+            });
+        }
+
+        const roomIds = rooms.map((room) => room._id);
+        const [requestMetrics, voteEngagement] = await Promise.all([
+            Request.aggregate([
+                { $match: { roomId: { $in: roomIds } } },
+                {
+                    $group: {
+                        _id: "$roomId",
+                        requestsReceived: { $sum: 1 },
+                        requestsPlayed: {
+                            $sum: { $cond: [{ $eq: ["$status", "played"] }, 1, 0] },
+                        },
+                        totalVotes: { $sum: "$votes" },
+                    },
+                },
+            ]),
+            Vote.aggregate([
+                { $match: { roomId: { $in: roomIds } } },
+                { $group: { _id: { roomId: "$roomId", guestId: "$guestId" } } },
+                { $group: { _id: "$_id.roomId", engagedGuests: { $sum: 1 } } },
+            ]),
+        ]);
+
+        const requestsByRoom = new Map(
+            requestMetrics.map((item: any) => [String(item._id), item]),
+        );
+        const engagedByRoom = new Map(
+            voteEngagement.map((item: any) => [String(item._id), Number(item.engagedGuests ?? 0)]),
+        );
+
+        let totalUniqueGuests = 0;
+        let highestPeakConcurrent = 0;
+        let trackedRooms = 0;
+        let trackedRequests = 0;
+        let trackedEngaged = 0;
+
+        const roomStats = rooms.map((room) => {
+            const roomId = String(room._id);
+            const liveGuests = room.active ? getLiveGuestCount(roomId) : 0;
+            const uniqueGuests = Math.max(room.uniqueGuests ?? 0, liveGuests);
+            const peakConcurrentGuests = Math.max(room.peakConcurrentGuests ?? 0, liveGuests);
+            const reqStats = requestsByRoom.get(roomId);
+            const requestsReceived = Number(reqStats?.requestsReceived ?? 0);
+            const requestsPlayed = Number(reqStats?.requestsPlayed ?? 0);
+            const totalVotes = Number(reqStats?.totalVotes ?? 0);
+            const engagedGuests = engagedByRoom.get(roomId) ?? 0;
+
+            totalUniqueGuests += uniqueGuests;
+            if (peakConcurrentGuests > highestPeakConcurrent) {
+                highestPeakConcurrent = peakConcurrentGuests;
+            }
+            if (uniqueGuests > 0) {
+                trackedRooms += 1;
+                trackedRequests += requestsReceived;
+                trackedEngaged += Math.min(engagedGuests, uniqueGuests);
+            }
+
+            return {
+                _id: roomId,
+                roomName: room.roomName,
+                roomCode: room.roomCode,
+                active: room.active,
+                createdAt: room.createdAt,
+                liveGuests,
+                uniqueGuests,
+                peakConcurrentGuests,
+                requestsReceived,
+                requestsPlayed,
+                totalVotes,
+                engagedGuests,
+                requestsPerGuest:
+                    uniqueGuests > 0 ? Number((requestsReceived / uniqueGuests).toFixed(2)) : 0,
+            };
+        });
+
+        const recentRooms = roomStats.slice(0, 12).reverse();
+
+        return res.status(200).json({
+            success: true,
+            summary: {
+                totalUniqueGuests,
+                averageGuestsPerRoom:
+                    trackedRooms > 0 ? Number((totalUniqueGuests / trackedRooms).toFixed(1)) : 0,
+                highestPeakConcurrent,
+                engagementRate:
+                    totalUniqueGuests > 0
+                        ? Math.min(100, Math.round((trackedEngaged / totalUniqueGuests) * 100))
+                        : 0,
+                requestsPerGuest:
+                    totalUniqueGuests > 0
+                        ? Number((trackedRequests / totalUniqueGuests).toFixed(2))
+                        : 0,
+                trackedRooms,
+            },
+            rooms: recentRooms,
+        });
+    } catch (err) {
+        req.log.error({ err }, "There was an error fetching room attendance analytics");
+        return res.status(500).json({
+            success: false,
+            error: "Internal Server Error",
+            message: "We're having trouble loading room attendance analytics, please try again soon.",
         });
     }
 };

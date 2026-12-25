@@ -3,10 +3,20 @@ import { io, type Socket } from "socket.io-client"
 import { getSongRequestRoomId } from "@/api/request-cache"
 import type { Room, SongRequest } from "@/api/types"
 import { isDemoExperience } from "@/lib/demo-session"
+import {
+  resolveEffectiveRoomRole,
+  type RoomPresencePayload,
+  type RoomRole,
+  type RoomSubscriptionCounts,
+} from "@/lib/room-presence"
+
+export type { RoomPresencePayload, RoomRole }
+export { resolveEffectiveRoomRole }
 
 export const socketEvents = {
   roomUpdated: "room:updated",
   roomEnded: "room:ended",
+  roomPresence: "room:presence",
   requestCreated: "request:created",
   requestUpdated: "request:updated",
   requestPlaying: "request:playing",
@@ -43,6 +53,7 @@ export type RoomEventPayload = {
 export type ServerToClientEvents = {
   [socketEvents.roomUpdated]: (payload: RoomUpdatedPayload) => void
   [socketEvents.roomEnded]: (payload: RoomEndedPayload) => void
+  [socketEvents.roomPresence]: (payload: RoomPresencePayload) => void
   [socketEvents.requestCreated]: (request: SongRequest) => void
   [socketEvents.requestUpdated]: (request: SongRequest) => void
   [socketEvents.requestPlaying]: (request: SongRequest) => void
@@ -51,7 +62,7 @@ export type ServerToClientEvents = {
 }
 
 export type ClientToServerEvents = {
-  "join-room": (roomId: string) => void
+  "join-room": (payload: string | { roomId: string; role: RoomRole }) => void
   "leave-room": (roomId: string) => void
 }
 
@@ -85,14 +96,14 @@ export function disconnectSocket() {
   }
 }
 
-/** Reference counts for rooms this client wants to receive events for. */
-const joinedRooms = new Map<string, number>()
+/** Reference counts by role for rooms this client wants to receive events for. */
+const joinedRooms = new Map<string, RoomSubscriptionCounts>()
 
 // Socket.IO drops room membership whenever the connection drops, so re-join
 // every active room on each (re)connect, not just the first one.
 socket.on("connect", () => {
-  for (const roomId of joinedRooms.keys()) {
-    socket.emit("join-room", roomId)
+  for (const [roomId, counts] of joinedRooms.entries()) {
+    socket.emit("join-room", { roomId, role: resolveEffectiveRoomRole(counts) })
   }
 })
 
@@ -101,15 +112,19 @@ socket.on("connect", () => {
  * Several components can hold the same room — the socket only leaves once the
  * last one releases it.
  */
-export function joinRoom(roomId: string) {
+export function joinRoom(roomId: string, role: RoomRole = "guest") {
   // Demo data refreshes through its isolated API; never join live room channels.
   if (isDemoExperience() || roomId.startsWith("demo-room-")) return () => {}
 
-  const count = joinedRooms.get(roomId) ?? 0
-  joinedRooms.set(roomId, count + 1)
+  const existing = joinedRooms.get(roomId)
+  const previousRole = existing ? resolveEffectiveRoomRole(existing) : null
+  const counts: RoomSubscriptionCounts = existing ?? { guest: 0, dj: 0, display: 0 }
+  counts[role] += 1
+  joinedRooms.set(roomId, counts)
 
-  if (count === 0 && socket.connected) {
-    socket.emit("join-room", roomId)
+  const nextRole = resolveEffectiveRoomRole(counts)
+  if (socket.connected && previousRole !== nextRole) {
+    socket.emit("join-room", { roomId, role: nextRole })
   }
   connectSocket()
 
@@ -118,9 +133,18 @@ export function joinRoom(roomId: string) {
     if (released) return
     released = true
 
-    const remaining = (joinedRooms.get(roomId) ?? 1) - 1
+    const current = joinedRooms.get(roomId)
+    if (!current) return
+
+    const beforeRole = resolveEffectiveRoomRole(current)
+    current[role] = Math.max(0, current[role] - 1)
+    const remaining = current.guest + current.dj + current.display
+
     if (remaining > 0) {
-      joinedRooms.set(roomId, remaining)
+      const afterRole = resolveEffectiveRoomRole(current)
+      if (socket.connected && afterRole !== beforeRole) {
+        socket.emit("join-room", { roomId, role: afterRole })
+      }
       return
     }
 
@@ -190,6 +214,31 @@ export function onRoomEnded(callback: (payload: RoomEndedPayload) => void) {
 
   socket.on(socketEvents.roomEnded, handler)
   return () => socket.off(socketEvents.roomEnded, handler)
+}
+
+export function onRoomPresence(callback: (payload: RoomPresencePayload) => void) {
+  const handler = (payload: RoomPresencePayload) => {
+    const roomId = normalizeId(payload?.roomId)
+    if (!roomId) return
+    if (typeof payload.liveGuests !== "number" || !Number.isFinite(payload.liveGuests)) return
+
+    callback({
+      roomId,
+      liveGuests: Math.max(0, Math.floor(payload.liveGuests)),
+      uniqueGuests:
+        typeof payload.uniqueGuests === "number" && Number.isFinite(payload.uniqueGuests)
+          ? Math.max(0, Math.floor(payload.uniqueGuests))
+          : 0,
+      peakConcurrentGuests:
+        typeof payload.peakConcurrentGuests === "number" &&
+        Number.isFinite(payload.peakConcurrentGuests)
+          ? Math.max(0, Math.floor(payload.peakConcurrentGuests))
+          : 0,
+    })
+  }
+
+  socket.on(socketEvents.roomPresence, handler)
+  return () => socket.off(socketEvents.roomPresence, handler)
 }
 
 export function onRequestCreated(
