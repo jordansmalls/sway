@@ -9,6 +9,7 @@ import {
     deleteRoom,
     fetchRoomRecap,
     fetchRoomDetails,
+    fetchRoomQrPng,
     fetchRoomRequests,
     fetchRoomPlayedRequests,
     fetchUserLatestRooms,
@@ -30,7 +31,7 @@ router.post("/", protect, djLimiter, createRoom);
  * @route   POST /api/rooms/join
  * @access  PUBLIC
  */
-router.post("/join", joinRoom);
+router.post("/join", ensureGuestId, joinRoom);
 
 /**
  * @desc    End a Room/Make a Room Inactive
@@ -75,11 +76,18 @@ router.delete("/:roomId", protect, djLimiter, deleteRoom);
 router.get("/:roomCode/recap", fetchRoomRecap);
 
 /**
+ * @desc    Fetch a Room's QR code as a PNG image
+ * @route   GET /api/rooms/:roomCode/qr.png
+ * @access  PUBLIC
+ */
+router.get("/:roomCode/qr.png", fetchRoomQrPng);
+
+/**
  * @desc    Fetch Room Details
  * @route   GET /api/rooms/:roomCode
  * @access  PUBLIC
  */
-router.get("/:roomCode", fetchRoomDetails);
+router.get("/:roomCode", ensureGuestId, fetchRoomDetails);
 
 /**
  * @desc    Fetch Room's Requests (with spotify links + URIs)

@@ -167,6 +167,34 @@ describe("Isolated room demos", () => {
         expect(resetQueue.filter((r: DemoRequest) => r.status !== "played").map((r: DemoRequest) => r.track.title)).toEqual(defaultQueueTitles);
     });
 
+    it("provides demo room presence parity across active, ended, and reset states", async () => {
+        const demo = await start();
+        const activeDetails = await request(app).get(api(`/rooms/${demo.room.roomCode}`)).set("X-Demo-Token", demo.guestToken).expect(200);
+        expect(activeDetails.body.roomDetails).toMatchObject({
+            liveGuests: 24,
+            uniqueGuests: 38,
+            peakConcurrentGuests: 29,
+        });
+
+        await request(app).put(api("/rooms/end")).set("X-Demo-Token", demo.djToken).send({ roomId: demo.room._id }).expect(200);
+        const endedDetails = await request(app).get(api(`/rooms/${demo.room.roomCode}`)).set("X-Demo-Token", demo.djToken).expect(200);
+        expect(endedDetails.body.roomDetails).toMatchObject({
+            active: false,
+            liveGuests: 0,
+            uniqueGuests: 38,
+            peakConcurrentGuests: 29,
+        });
+
+        await request(app).post("/api/demo/reset").set("X-Demo-Token", demo.djToken).expect(200);
+        const resetDetails = await request(app).get(api(`/rooms/${demo.room.roomCode}`)).set("X-Demo-Token", demo.guestToken).expect(200);
+        expect(resetDetails.body.roomDetails).toMatchObject({
+            active: true,
+            liveGuests: 24,
+            uniqueGuests: 38,
+            peakConcurrentGuests: 29,
+        });
+    });
+
     it("rejects unauthenticated and expired access before cleanup runs", async () => {
         const demo = await start();
         expect((await request(app).get(api(`/rooms/${demo.room.roomCode}`))).status).toBe(401);
@@ -406,5 +434,54 @@ describe("Demo explicit filter", () => {
             error: "Service Unavailable",
             message: "We couldn't check this song right now, please try again shortly.",
         });
+    });
+
+    it("supports undoing mark-playing in demo mode, restoring previous track and rejecting conflicts", async () => {
+        const demo = await start();
+        const queue = (await readQueue(demo)).body.requests as DemoRequest[];
+        const initialPlaying = queue.find((r) => r.status === "playing")!;
+        const pending = queue.find((r) => r.status === "pending")!;
+
+        const marked = await request(app).put(api(`/requests/${pending._id}/mark-playing`)).set("X-Demo-Token", demo.djToken).expect(200);
+        expect(marked.body.changed).toBe(true);
+        expect(marked.body.demoted).toHaveLength(1);
+        expect(marked.body.demoted[0]._id).toBe(initialPlaying._id);
+        expect(marked.body.request).not.toHaveProperty("demotedRequestId");
+
+        // Guests cannot undo
+        expect((await request(app).put(api(`/requests/${pending._id}/undo-playing`)).set("X-Demo-Token", demo.guestToken)).status).toBe(403);
+
+        // Undo restores initialPlaying and moves pending back to queue
+        const undone = await request(app).put(api(`/requests/${pending._id}/undo-playing`)).set("X-Demo-Token", demo.djToken).expect(200);
+        expect(undone.body).toMatchObject({
+            success: true,
+            changed: true,
+            deleted: false,
+            request: { _id: pending._id, status: "pending", playedAt: null, completedAt: null },
+            restored: { _id: initialPlaying._id, status: "playing", completedAt: null },
+        });
+        expect(undone.body.request).not.toHaveProperty("demotedRequestId");
+
+        // Repeat undo is idempotent
+        const repeat = await request(app).put(api(`/requests/${pending._id}/undo-playing`)).set("X-Demo-Token", demo.djToken).expect(200);
+        expect(repeat.body.changed).toBe(false);
+
+        // Undo a played replay removes the synthetic replay row and restores previous track
+        const played = queue.find((r) => r.status === "played")!;
+        const replay = await request(app).put(api(`/requests/${played._id}/mark-playing`)).set("X-Demo-Token", demo.djToken).expect(200);
+        expect(replay.body.request._id).not.toBe(played._id);
+        expect(replay.body.request.replayOf).toBe(played._id);
+        const undoneReplay = await request(app).put(api(`/requests/${replay.body.request._id}/undo-playing`)).set("X-Demo-Token", demo.djToken).expect(200);
+        expect(undoneReplay.body).toMatchObject({
+            success: true,
+            changed: true,
+            deleted: true,
+            request: null,
+            removedRequestId: replay.body.request._id,
+            restored: { _id: initialPlaying._id, status: "playing" },
+        });
+        const afterQueue = (await readQueue(demo)).body.requests as DemoRequest[];
+        expect(afterQueue.some((r) => r._id === replay.body.request._id)).toBe(false);
+        expect(afterQueue.every((r) => !("demotedRequestId" in r))).toBe(true);
     });
 });

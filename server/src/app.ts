@@ -6,6 +6,7 @@ import cookieParser from "cookie-parser";
 
 import { notFound } from "./controllers/health.controller";
 import { errorHandler } from "./middlewares/error.middleware";
+import { compressionMiddleware } from "./middlewares/compression.middleware";
 
 import health from "./routes/health.routes";
 import authRouter from "./routes/auth.routes";
@@ -30,6 +31,7 @@ const defaultJsonParser = express.json();
 
 // Log first so body-parser failures (malformed or oversized JSON) still get a request ID and a completion line.
 app.use(httpLogger);
+app.use(compressionMiddleware);
 // Library imports parse up to 15mb JSON inside libraryRouter; keep every other route strictly at the 100kb default.
 app.use((req, res, next) => {
     if (req.path === "/api/library" || req.path.startsWith("/api/library/")) {

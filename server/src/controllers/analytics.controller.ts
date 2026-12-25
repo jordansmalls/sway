@@ -2,6 +2,8 @@ import mongoose from "mongoose";
 import User from "../models/user.model";
 import Room from "../models/room.model";
 import Request from "../models/request.model";
+import Vote from "../models/vote.model";
+import { getLiveGuestCount } from "../services/room-presence";
 import { fetchMostPlayedTracks } from "./global.controller";
 import { popularTracks } from "../utils/popular.tracks";
 
@@ -17,7 +19,7 @@ const validateAnalyticsUser = async (userId: string): Promise<any> => {
         };
     }
 
-    const user = await User.findById(userId).select("_id");
+    const user = await User.findById(userId).select("_id").lean();
 
     if (!user) {
         return {
@@ -79,18 +81,24 @@ export const requestActivity = async (req: any, res: any) => {
     const range = String(req.query.range ?? "30d") as keyof typeof requestActivityRanges | "all";
 
     try {
-        const validation = await validateAnalyticsUser(userId);
+        let targetUserId = req.user._id;
 
-        if (validation.status) {
-            return res.status(validation.status).json(validation.body);
-        }
+        if (req.user._id.toString() !== userId) {
+            const validation = await validateAnalyticsUser(userId);
 
-        if (req.user._id.toString() !== userId && !req.user.admin) {
-            return res.status(403).json({
-                success: false,
-                error: "Forbidden: not authorized",
-                message: "You are not authorized to view these analytics.",
-            });
+            if (validation.status) {
+                return res.status(validation.status).json(validation.body);
+            }
+
+            if (!req.user.admin) {
+                return res.status(403).json({
+                    success: false,
+                    error: "Forbidden: not authorized",
+                    message: "You are not authorized to view these analytics.",
+                });
+            }
+
+            targetUserId = validation.user._id;
         }
 
         const fixedRangeConfig = range === "all" ? null : requestActivityRanges[range];
@@ -103,7 +111,7 @@ export const requestActivity = async (req: any, res: any) => {
             });
         }
 
-        const roomIds = await fetchUserRoomIds(validation.user._id);
+        const roomIds = await fetchUserRoomIds(targetUserId);
         const endDate = new Date();
         let interval: "day" | "week" | "month";
         let rawStartDate: Date;
@@ -287,6 +295,146 @@ const aggregateSongsForUser = async (userId: any, match: any, sort: any, limit =
     ]);
 };
 
+export interface AnalyticsSummaryData {
+    totals: {
+        roomsHosted: number;
+        requestsReceived: number;
+        requestsPlayed: number;
+    };
+    mostPlayedArtists: Array<{ artist: string; playCount: number }>;
+    mostRequestedSongs: any[];
+    mostPlayedSongs: any[];
+    mostUpvotedSongs: any[];
+}
+
+export const fetchAnalyticsSummaryForUser = async (
+    userId: mongoose.Types.ObjectId | string,
+    options: { includeArtists?: boolean } = {},
+): Promise<AnalyticsSummaryData> => {
+    const { includeArtists = true } = options;
+    const roomIds = await fetchUserRoomIds(userId);
+    const roomsHosted = roomIds.length;
+
+    if (!roomsHosted) {
+        return {
+            totals: {
+                roomsHosted: 0,
+                requestsReceived: 0,
+                requestsPlayed: 0,
+            },
+            mostPlayedArtists: [],
+            mostRequestedSongs: [],
+            mostPlayedSongs: [],
+            mostUpvotedSongs: [],
+        };
+    }
+
+    const facetStages: Record<string, any[]> = {
+        totals: [
+            {
+                $group: {
+                    _id: null,
+                    requestsReceived: { $sum: 1 },
+                    requestsPlayed: {
+                        $sum: { $cond: [{ $eq: ["$status", "played"] }, 1, 0] },
+                    },
+                },
+            },
+        ],
+        mostRequestedSongs: [
+            songGroupStage,
+            { $sort: { requestCount: -1, totalVotes: -1, title: 1 } },
+            { $limit: 10 },
+            songProjectStage,
+        ],
+        mostPlayedSongs: [
+            { $match: { status: "played" } },
+            songGroupStage,
+            { $sort: { playCount: -1, totalVotes: -1, title: 1 } },
+            { $limit: 10 },
+            songProjectStage,
+        ],
+        mostUpvotedSongs: [
+            songGroupStage,
+            { $sort: { totalVotes: -1, requestCount: -1, title: 1 } },
+            { $limit: 10 },
+            songProjectStage,
+        ],
+    };
+
+    if (includeArtists) {
+        facetStages.mostPlayedArtists = [
+            { $match: { status: "played" } },
+            {
+                $group: {
+                    _id: "$track.artist",
+                    playCount: { $sum: 1 },
+                },
+            },
+            { $sort: { playCount: -1, _id: 1 } },
+            { $limit: 5 },
+            {
+                $project: {
+                    _id: 0,
+                    artist: "$_id",
+                    playCount: 1,
+                },
+            },
+        ];
+    }
+
+    const [result] = await Request.aggregate([
+        { $match: { roomId: { $in: roomIds } } },
+        { $facet: facetStages },
+    ]);
+
+    const totalsRow = result?.totals?.[0];
+
+    return {
+        totals: {
+            roomsHosted,
+            requestsReceived: totalsRow?.requestsReceived ?? 0,
+            requestsPlayed: totalsRow?.requestsPlayed ?? 0,
+        },
+        mostPlayedArtists: result?.mostPlayedArtists ?? [],
+        mostRequestedSongs: result?.mostRequestedSongs ?? [],
+        mostPlayedSongs: result?.mostPlayedSongs ?? [],
+        mostUpvotedSongs: result?.mostUpvotedSongs ?? [],
+    };
+};
+
+/**
+ * @desc    Consolidated analytics summary for a user (totals, top artists, top songs)
+ * @route   GET /api/analytics/:userId/summary
+ * @access  PUBLIC
+ */
+
+export const analyticsSummary = async (req: any, res: any) => {
+    const { userId } = req.params;
+
+    try {
+        const validation = await validateAnalyticsUser(userId);
+
+        if (validation.status) {
+            return res.status(validation.status).json(validation.body);
+        }
+
+        const summary = await fetchAnalyticsSummaryForUser(validation.user._id);
+
+        return res.status(200).json({
+            success: true,
+            ...summary,
+        });
+    } catch (err) {
+        req.log.error({ err }, "There was an error fetching analytics summary");
+        return res.status(500).json({
+            success: false,
+            error: "Internal Server Error",
+            message: "We're having trouble, please try again soon.",
+        });
+    }
+};
+
 /**
  * @desc    10 Most Requested Songs
  * @route   GET /api/analytics/:userId/most-requested-songs
@@ -342,7 +490,7 @@ export const mostPlayedSongs = async (req: any, res: any) => {
         const songs = await aggregateSongsForUser(
             validation.user._id,
             { status: "played" },
-            { requestCount: -1, totalVotes: -1, title: 1 },
+            { playCount: -1, totalVotes: -1, title: 1 },
         );
 
         return res.status(200).json({
@@ -444,6 +592,154 @@ export const recommendedTracks = async (req: any, res: any) => {
             success: false,
             error: "Internal Server Error",
             message: "We're having trouble, please try again soon.",
+        });
+    }
+};
+
+/**
+ * @desc    Room attendance (turnout, peak concurrent) vs request engagement across a DJ's rooms
+ * @route   GET /api/analytics/:userId/attendance
+ * @access  PRIVATE
+ */
+export const roomAttendance = async (req: any, res: any) => {
+    const { userId } = req.params;
+
+    try {
+        const validation = await validateAnalyticsUser(userId);
+
+        if (validation.status) {
+            return res.status(validation.status).json(validation.body);
+        }
+
+        if (req.user._id.toString() !== userId && !req.user.admin) {
+            return res.status(403).json({
+                success: false,
+                error: "Forbidden: not authorized",
+                message: "You are not authorized to view these analytics.",
+            });
+        }
+
+        const rooms = await Room.find({ roomCreator: validation.user._id })
+            .select("roomName roomCode active uniqueGuests peakConcurrentGuests createdAt")
+            .sort({ createdAt: -1 })
+            .lean();
+
+        if (!rooms.length) {
+            return res.status(200).json({
+                success: true,
+                summary: {
+                    totalUniqueGuests: 0,
+                    averageGuestsPerRoom: 0,
+                    highestPeakConcurrent: 0,
+                    engagementRate: 0,
+                    requestsPerGuest: 0,
+                    trackedRooms: 0,
+                },
+                rooms: [],
+            });
+        }
+
+        const roomIds = rooms.map((room) => room._id);
+        const [requestMetrics, voteEngagement] = await Promise.all([
+            Request.aggregate([
+                { $match: { roomId: { $in: roomIds } } },
+                {
+                    $group: {
+                        _id: "$roomId",
+                        requestsReceived: { $sum: 1 },
+                        requestsPlayed: {
+                            $sum: { $cond: [{ $eq: ["$status", "played"] }, 1, 0] },
+                        },
+                        totalVotes: { $sum: "$votes" },
+                    },
+                },
+            ]),
+            Vote.aggregate([
+                { $match: { roomId: { $in: roomIds } } },
+                { $group: { _id: { roomId: "$roomId", guestId: "$guestId" } } },
+                { $group: { _id: "$_id.roomId", engagedGuests: { $sum: 1 } } },
+            ]),
+        ]);
+
+        const requestsByRoom = new Map(
+            requestMetrics.map((item: any) => [String(item._id), item]),
+        );
+        const engagedByRoom = new Map(
+            voteEngagement.map((item: any) => [String(item._id), Number(item.engagedGuests ?? 0)]),
+        );
+
+        let totalUniqueGuests = 0;
+        let highestPeakConcurrent = 0;
+        let trackedRooms = 0;
+        let trackedRequests = 0;
+        let trackedEngaged = 0;
+
+        const roomStats = rooms.map((room) => {
+            const roomId = String(room._id);
+            const liveGuests = room.active ? getLiveGuestCount(roomId) : 0;
+            const uniqueGuests = Math.max(room.uniqueGuests ?? 0, liveGuests);
+            const peakConcurrentGuests = Math.max(room.peakConcurrentGuests ?? 0, liveGuests);
+            const reqStats = requestsByRoom.get(roomId);
+            const requestsReceived = Number(reqStats?.requestsReceived ?? 0);
+            const requestsPlayed = Number(reqStats?.requestsPlayed ?? 0);
+            const totalVotes = Number(reqStats?.totalVotes ?? 0);
+            const engagedGuests = engagedByRoom.get(roomId) ?? 0;
+
+            totalUniqueGuests += uniqueGuests;
+            if (peakConcurrentGuests > highestPeakConcurrent) {
+                highestPeakConcurrent = peakConcurrentGuests;
+            }
+            if (uniqueGuests > 0) {
+                trackedRooms += 1;
+                trackedRequests += requestsReceived;
+                trackedEngaged += Math.min(engagedGuests, uniqueGuests);
+            }
+
+            return {
+                _id: roomId,
+                roomName: room.roomName,
+                roomCode: room.roomCode,
+                active: room.active,
+                createdAt: room.createdAt,
+                liveGuests,
+                uniqueGuests,
+                peakConcurrentGuests,
+                requestsReceived,
+                requestsPlayed,
+                totalVotes,
+                engagedGuests,
+                requestsPerGuest:
+                    uniqueGuests > 0 ? Number((requestsReceived / uniqueGuests).toFixed(2)) : 0,
+            };
+        });
+
+        const recentRooms = roomStats.slice(0, 12).reverse();
+
+        return res.status(200).json({
+            success: true,
+            summary: {
+                totalUniqueGuests,
+                averageGuestsPerRoom:
+                    trackedRooms > 0 ? Number((totalUniqueGuests / trackedRooms).toFixed(1)) : 0,
+                highestPeakConcurrent,
+                engagementRate:
+                    totalUniqueGuests > 0
+                        ? Math.min(100, Math.round((trackedEngaged / totalUniqueGuests) * 100))
+                        : 0,
+                requestsPerGuest:
+                    totalUniqueGuests > 0
+                        ? Number((trackedRequests / totalUniqueGuests).toFixed(2))
+                        : 0,
+                trackedRooms,
+            },
+            rooms: recentRooms,
+        });
+    } catch (err) {
+        req.log.error({ err }, "There was an error fetching room attendance analytics");
+        return res.status(500).json({
+            success: false,
+            error: "Internal Server Error",
+            message: "We're having trouble loading room attendance analytics, please try again soon.",
         });
     }
 };

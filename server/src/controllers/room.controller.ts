@@ -2,18 +2,20 @@ import Vote from "../models/vote.model";
 import Room from "../models/room.model";
 import User from "../models/user.model";
 import RoomRecap from "../models/room-recap.model";
+import RoomVisit from "../models/room-visit.model";
 import { getUniqueRoomCode } from "../utils/generate.room.code";
 import mongoose, { isObjectIdOrHexString } from "mongoose";
 import { emitRoomEnded, emitRoomUpdated } from "./request.controller";
 import Request from "../models/request.model";
 import { createSpotifyLink, createSpotifyUriLink } from "../utils/formatters/format.spotify";
-import { generateRoomQr } from "../utils/room.qr";
+import { generateRoomQr, generateRoomQrBuffer } from "../utils/room.qr";
 import { withQueueAdmission } from "../services/guest-votes";
 import {
     ensureRoomRecap,
     formatRoomRecapResponse,
     triggerRoomRecapGeneration,
 } from "../services/room-recap.service";
+import { clearRoomPresence, getLiveGuestCount } from "../services/room-presence";
 import type { NextFunction, Request as ExpressRequest, Response } from "express";
 
 /**
@@ -54,7 +56,7 @@ export const fetchActiveRoomSummary = async (req: ExpressRequest, res: Response)
             roomCreator: req.user!._id,
             active: true,
         })
-            .select("roomName roomDescription roomCode roomCreator active allowExplicit scheduledAt createdAt updatedAt")
+            .select("roomName roomDescription roomCode roomCreator active allowExplicit uniqueGuests peakConcurrentGuests scheduledAt createdAt updatedAt")
             .lean();
 
         if (!activeRoom) {
@@ -91,11 +93,16 @@ export const fetchActiveRoomSummary = async (req: ExpressRequest, res: Response)
         ]);
         const metrics = metricsResult[0];
 
+        const liveGuests = getLiveGuestCount(String(activeRoom._id));
+
         return res.status(200).json({
             success: true,
             activeRoom: {
                 ...activeRoom,
                 allowExplicit: activeRoom.allowExplicit ?? true,
+                liveGuests,
+                uniqueGuests: Math.max(activeRoom.uniqueGuests ?? 0, liveGuests),
+                peakConcurrentGuests: Math.max(activeRoom.peakConcurrentGuests ?? 0, liveGuests),
                 requestsReceived: metrics?.requestsReceived ?? 0,
                 requestsPlayed: metrics?.requestsPlayed ?? 0,
                 requestsWaiting: metrics?.requestsWaiting ?? 0,
@@ -324,6 +331,7 @@ export const joinRoom = async (req: ExpressRequest, res: Response) => {
             roomDescription: room.roomDescription,
             roomCode: room.roomCode,
             allowExplicit: room.allowExplicit,
+            liveGuests: getLiveGuestCount(String(room._id)),
             createdAt: room.createdAt,
         };
 
@@ -388,6 +396,7 @@ export const endRoom = async (req: ExpressRequest, res: Response, next: NextFunc
             { $set: { status: "played", completedAt: now }, $unset: { demotedRequestId: "" } },
         );
 
+        clearRoomPresence(String(ended._id));
         emitRoomEnded(roomId);
 
         void triggerRoomRecapGeneration(ended._id).catch((err) => {
@@ -465,6 +474,8 @@ export const deleteRoom = async (req: ExpressRequest<{ roomId: string }>, res: R
         await Request.deleteMany({ roomId: room._id });
         await Vote.deleteMany({ roomId: room._id });
         await RoomRecap.deleteOne({ roomId: room._id });
+        await RoomVisit.deleteMany({ roomId: room._id });
+        clearRoomPresence(String(room._id));
 
         // return success response
         return res.status(200).json({
@@ -503,6 +514,8 @@ export const fetchRoomDetails = async (req: ExpressRequest<{ roomCode: string }>
             });
         } else {
             const dj = await User.findById(room.roomCreator).select("username").lean();
+            const liveGuests = room.active ? getLiveGuestCount(String(room._id)) : 0;
+            const includeQr = String(req.query.includeQr ?? "").toLowerCase() !== "false";
             const roomDetails = {
                 _id: room._id,
                 roomName: room.roomName,
@@ -511,12 +524,15 @@ export const fetchRoomDetails = async (req: ExpressRequest<{ roomCode: string }>
                 roomCreator: room.roomCreator,
                 djUsername: dj?.username ?? null,
                 // Stored images may still encode an old localhost URL.
-                roomQr: await generateRoomQr(room.roomCode),
+                ...(includeQr ? { roomQr: await generateRoomQr(room.roomCode) } : {}),
                 createdAt: room.createdAt,
                 updatedAt: room.updatedAt,
                 endedAt: room.endedAt ?? null,
                 active: room.active,
                 allowExplicit: room.allowExplicit,
+                liveGuests,
+                uniqueGuests: Math.max(room.uniqueGuests ?? 0, liveGuests),
+                peakConcurrentGuests: Math.max(room.peakConcurrentGuests ?? 0, liveGuests),
             };
 
             return res.status(200).json({
@@ -593,6 +609,48 @@ export const fetchRoomRecap = async (req: ExpressRequest<{ roomCode: string }>, 
             success: false,
             error: "Internal Server Error",
             message: "We're having trouble loading this room's recap, please try again soon.",
+        });
+    }
+};
+
+/**
+ * @desc    Fetch a Room's QR code as a PNG image
+ * @route   GET /api/rooms/:roomCode/qr.png
+ * @access  PUBLIC
+ */
+export const fetchRoomQrPng = async (req: ExpressRequest<{ roomCode: string }>, res: Response) => {
+    const roomCode = req.params.roomCode?.trim().toUpperCase();
+
+    try {
+        if (!roomCode) {
+            return res.status(400).json({
+                success: false,
+                error: "Invalid Credentials: missing room code",
+                message: "Room Code is required.",
+            });
+        }
+
+        const room = await Room.findOne({ roomCode });
+
+        if (!room) {
+            return res.status(404).json({
+                success: false,
+                error: "Resource not found",
+                message: "Room not found!",
+            });
+        }
+
+        const qrPng = await generateRoomQrBuffer(room.roomCode);
+
+        res.setHeader("Content-Type", "image/png");
+        res.setHeader("Cache-Control", "public, max-age=86400");
+        return res.status(200).send(qrPng);
+    } catch (err) {
+        req.log.error({ err }, "There was an error fetching a room's QR code");
+        return res.status(500).json({
+            success: false,
+            error: "Internal Server Error",
+            message: "We're having trouble, please try again.",
         });
     }
 };

@@ -97,19 +97,21 @@ function formatNumber(value: number | null | undefined) {
   return (value ?? 0).toLocaleString()
 }
 
+const dateTimeFormatter = new Intl.DateTimeFormat("en", {
+  month: "short",
+  day: "numeric",
+  year: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+})
+
 function formatDateTime(value: string | null | undefined) {
   if (!value) return null
 
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return null
 
-  return new Intl.DateTimeFormat("en", {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  }).format(date)
+  return dateTimeFormatter.format(date)
 }
 
 function formatBpmRange(range: BpmRange | null | undefined) {

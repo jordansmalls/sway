@@ -1,11 +1,12 @@
-import React, { useMemo } from 'react';
-import { Play, Check, Trash2, Music, ThumbsUp, PackageOpen } from 'lucide-react';
+import React, { useMemo, useRef, useState } from 'react';
+import { Play, RotateCcw, Check, Trash2, Music, ThumbsUp, PackageOpen, History } from 'lucide-react';
 import { useParams } from 'react-router-dom';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip';
 import { cn } from '@/lib/utils';
+import { formatTimeOfDay } from '@/lib/format';
 import { AnimatedList } from '@/registry/magicui/animated-list';
 import { ExplicitBadge } from './explicit-badge';
 import { toast } from 'sonner';
@@ -19,9 +20,12 @@ import {
   useMarkRequestPlayingMutation,
   useRemoveRequestMutation,
   useRequestsByRoomQuery,
+  useUndoRequestPlayingMutation,
 } from '@/api/requests';
 import type { RequestStatus, SongRequest } from '@/api/types';
 import { InCrateBadge } from './in-crate-badge';
+
+type AdminRequestTab = 'queue' | 'played';
 
 const statusOrder: Record<RequestStatus, number> = {
   playing: 0,
@@ -34,15 +38,33 @@ function sortRequestsForAdminDisplay(requests: SongRequest[]) {
   return sortRequestsForQueue(requests).sort((a, b) => statusOrder[a.status] - statusOrder[b.status]);
 }
 
+function getPlayedTimestampMs(request: SongRequest): number {
+  for (const timestamp of [request.playedAt, request.updatedAt, request.createdAt]) {
+    if (!timestamp) continue;
+    const parsed = Date.parse(timestamp);
+    if (!Number.isNaN(parsed)) return parsed;
+  }
+  return Number.NEGATIVE_INFINITY;
+}
+
+function sortPlayedRequestsForAdminDisplay(requests: SongRequest[]) {
+  return [...requests].sort((a, b) => {
+    const timeA = getPlayedTimestampMs(a);
+    const timeB = getPlayedTimestampMs(b);
+    if (timeA !== timeB) return timeB - timeA;
+    return a._id.localeCompare(b._id);
+  });
+}
+
 function getQueueStatusLabel(
   request: SongRequest,
-  requests: SongRequest[]
+  firstPendingId: string | undefined
 ): string {
   if (request.status === 'playing') return 'Now Playing';
+  if (request.status === 'played') return 'Played';
   if (request.status === 'rejected') return 'Rejected';
 
-  const firstPending = requests.find((item) => item.status === 'pending');
-  if (request.status === 'pending' && request._id === firstPending?._id) {
+  if (request.status === 'pending' && request._id === firstPendingId) {
     return 'Up Next';
   }
 
@@ -55,6 +77,8 @@ function getStatusBadgeClassName(label: string) {
       return 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950 dark:text-amber-300 dark:border-amber-900';
     case 'Up Next':
       return 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950 dark:text-blue-300 dark:border-blue-900';
+    case 'Played':
+      return 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950 dark:text-emerald-300 dark:border-emerald-900';
     case 'Rejected':
       return 'bg-red-50 text-red-700 border-red-200 dark:bg-red-950 dark:text-red-300 dark:border-red-900';
     default:
@@ -84,128 +108,141 @@ const AdminRequestRow = ({
   actionPending,
   crateMatch,
   hasLibrary,
-}: AdminRequestRowProps) => (
-  <div className="grid grid-cols-[2.75rem_minmax(0,1fr)] items-center gap-x-3 gap-y-3 border-b px-3 py-3 last:border-b-0 sm:flex sm:px-4">
-    <span className="hidden w-4 shrink-0 text-sm text-muted-foreground sm:block">
-      {index + 1}
-    </span>
+}: AdminRequestRowProps) => {
+  const playedTime =
+    request.status === 'played'
+      ? formatTimeOfDay(request.playedAt) || formatTimeOfDay(request.updatedAt)
+      : '';
 
-    {request.track.albumArtUrl ? (
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <a href={request.track.spotifyLink || undefined} target={request.track.spotifyLink ? "_blank" : undefined} rel="noreferrer" aria-disabled={!request.track.spotifyLink}>
-            <img
-              src={request.track.albumArtUrl}
-              alt={`Album art for ${request.track.title}`}
-              className="size-11 shrink-0 rounded-md object-cover"
-            />
-          </a>
-        </TooltipTrigger>
-        <TooltipContent>
-          <p>{request.track.spotifyLink ? 'Open in Spotify' : 'Demo album artwork'}</p>
-        </TooltipContent>
-      </Tooltip>
-    ) : (
-      <div className="flex size-11 shrink-0 items-center justify-center rounded-md bg-muted">
-        <Music className="size-5 text-muted-foreground" />
-      </div>
-    )}
+  return (
+    <div className="grid grid-cols-[2.75rem_minmax(0,1fr)] items-center gap-x-3 gap-y-3 border-b px-3 py-3 last:border-b-0 sm:flex sm:px-4">
+      <span className="hidden w-4 shrink-0 text-sm text-muted-foreground sm:block">
+        {index + 1}
+      </span>
 
-    <div className="min-w-0 flex-1">
-      <div className="flex min-w-0 items-center gap-1.5">
-        <div className="truncate text-sm font-semibold">
-          {request.track.title}
-        </div>
-        <ExplicitBadge explicit={request.track.explicit} />
-      </div>
-      <div className="truncate text-sm text-muted-foreground">
-        {request.track.artist}
-      </div>
-      {request.requestedBy && (
-        <div className="truncate text-xs text-muted-foreground/80">
-          Requested by {request.requestedBy}
+      {request.track.albumArtUrl ? (
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <a href={request.track.spotifyLink || undefined} target={request.track.spotifyLink ? "_blank" : undefined} rel="noreferrer" aria-disabled={!request.track.spotifyLink}>
+              <img
+                src={request.track.albumArtUrl}
+                alt={`Album art for ${request.track.title}`}
+                className="size-11 shrink-0 rounded-md object-cover"
+              />
+            </a>
+          </TooltipTrigger>
+          <TooltipContent>
+            <p>{request.track.spotifyLink ? 'Open in Spotify' : 'Demo album artwork'}</p>
+          </TooltipContent>
+        </Tooltip>
+      ) : (
+        <div className="flex size-11 shrink-0 items-center justify-center rounded-md bg-muted">
+          <Music className="size-5 text-muted-foreground" />
         </div>
       )}
-    </div>
 
-    <div className="col-span-2 flex min-w-0 flex-wrap items-center gap-2 sm:contents">
-      <Badge
-        variant="outline"
-        className={cn(
-          'shrink-0 rounded-full px-2.5 py-0.5 text-xs font-medium',
-          getStatusBadgeClassName(statusLabel)
+      <div className="min-w-0 flex-1">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <div className="truncate text-sm font-semibold">
+            {request.track.title}
+          </div>
+          <ExplicitBadge explicit={request.track.explicit} />
+        </div>
+        <div className="truncate text-sm text-muted-foreground">
+          {request.track.artist}
+        </div>
+        {(request.requestedBy || playedTime) && (
+          <div className="truncate text-xs text-muted-foreground/80">
+            {request.requestedBy ? `Requested by ${request.requestedBy}` : null}
+            {request.requestedBy && playedTime ? ' · ' : null}
+            {playedTime ? `Played at ${playedTime}` : null}
+          </div>
         )}
-      >
-        {statusLabel}
-      </Badge>
-
-      <InCrateBadge match={crateMatch} hasLibrary={hasLibrary} />
-
-      <div className="flex shrink-0 items-center gap-1 rounded-full bg-green-50 px-2.5 py-1 text-sm font-medium text-green-700 dark:bg-green-950 dark:text-green-300">
-        <ThumbsUp className="size-4" strokeWidth={2} aria-hidden="true" />
-        <span>{request.votes}</span>
       </div>
 
-      <div className="ml-auto flex shrink-0 items-center gap-1 sm:ml-0">
-      {['pending', 'played'].includes(request.status) && (
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button
-              variant="outline"
-              size="icon-sm"
-              onClick={() => onMarkAsPlaying(request._id)}
-              disabled={actionPending}
-              aria-label={request.status === 'played' ? 'Replay' : 'Mark as Playing'}
-              className="rounded-lg text-green-600 hover:bg-green-50 hover:text-green-700"
-            >
-              <Play className="size-4" />
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent>
-            <p>{request.status === 'played' ? 'Replay' : 'Mark as Playing'}</p>
-          </TooltipContent>
-        </Tooltip>
-      )}
-      {request.status === 'playing' && (
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button
-              variant="outline"
-              size="icon-sm"
-              onClick={() => onMarkAsPlayed(request._id)}
-              disabled={actionPending}
-              aria-label="Mark as Played"
-              className="rounded-lg text-blue-600 hover:bg-blue-50 hover:text-blue-700"
-            >
-              <Check className="size-4" />
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent>
-            <p>Mark as Played</p>
-          </TooltipContent>
-        </Tooltip>
-      )}
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <Button
-            variant="outline"
-            size="icon-sm"
-            onClick={() => onDeleteRequest(request._id)}
-            disabled={actionPending}
-            aria-label="Remove Request"
-            className="rounded-lg text-red-600 hover:bg-red-50 hover:text-red-700"
-          >
-            <Trash2 className="size-4" />
-          </Button>
-        </TooltipTrigger>
-        <TooltipContent>
-          <p>Remove Request</p>
-        </TooltipContent>
-      </Tooltip>
+      <div className="col-span-2 flex min-w-0 flex-wrap items-center gap-2 sm:contents">
+        <Badge
+          variant="outline"
+          className={cn(
+            'shrink-0 rounded-full px-2.5 py-0.5 text-xs font-medium',
+            getStatusBadgeClassName(statusLabel)
+          )}
+        >
+          {statusLabel}
+        </Badge>
+
+        <InCrateBadge match={crateMatch} hasLibrary={hasLibrary} />
+
+        <div className="flex shrink-0 items-center gap-1 rounded-full bg-green-50 px-2.5 py-1 text-sm font-medium text-green-700 dark:bg-green-950 dark:text-green-300">
+          <ThumbsUp className="size-4" strokeWidth={2} aria-hidden="true" />
+          <span>{request.votes}</span>
+        </div>
+
+        <div className="ml-auto flex shrink-0 items-center gap-1 sm:ml-0">
+          {['pending', 'played'].includes(request.status) && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="outline"
+                  size="icon-sm"
+                  onClick={() => onMarkAsPlaying(request._id)}
+                  disabled={actionPending}
+                  aria-label={request.status === 'played' ? 'Replay' : 'Mark as Playing'}
+                  className="rounded-lg text-green-600 hover:bg-green-50 hover:text-green-700"
+                >
+                  {request.status === 'played' ? (
+                    <RotateCcw className="size-4" />
+                  ) : (
+                    <Play className="size-4" />
+                  )}
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>
+                <p>{request.status === 'played' ? 'Replay' : 'Mark as Playing'}</p>
+              </TooltipContent>
+            </Tooltip>
+          )}
+          {request.status === 'playing' && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="outline"
+                  size="icon-sm"
+                  onClick={() => onMarkAsPlayed(request._id)}
+                  disabled={actionPending}
+                  aria-label="Mark as Played"
+                  className="rounded-lg text-blue-600 hover:bg-blue-50 hover:text-blue-700"
+                >
+                  <Check className="size-4" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>
+                <p>Mark as Played</p>
+              </TooltipContent>
+            </Tooltip>
+          )}
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                variant="outline"
+                size="icon-sm"
+                onClick={() => onDeleteRequest(request._id)}
+                disabled={actionPending}
+                aria-label="Remove Request"
+                className="rounded-lg text-red-600 hover:bg-red-50 hover:text-red-700"
+              >
+                <Trash2 className="size-4" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>
+              <p>Remove Request</p>
+            </TooltipContent>
+          </Tooltip>
+        </div>
       </div>
     </div>
-  </div>
-);
+  );
+};
 
 const RequestListAdmin: React.FC = () => {
   const demo = useDemoSession();
@@ -218,64 +255,195 @@ const RequestListAdmin: React.FC = () => {
   const markPlayingMutation = useMarkRequestPlayingMutation();
   const markPlayedMutation = useMarkRequestPlayedMutation();
   const removeRequestMutation = useRemoveRequestMutation();
+  const undoPlayingMutation = useUndoRequestPlayingMutation();
+  const inFlightRef = useRef(new Set<string>());
+  const [pendingIds, setPendingIds] = useState<ReadonlySet<string>>(new Set());
+  const [activeTab, setActiveTab] = useState<AdminRequestTab>('queue');
+  const queueTabRef = useRef<HTMLButtonElement>(null);
+  const playedTabRef = useRef<HTMLButtonElement>(null);
 
-  const handleMarkAsPlaying = async (requestId: string) => {
+  const runRowAction = async <T,>(requestId: string, action: () => Promise<T>): Promise<T | undefined> => {
+    if (inFlightRef.current.has(requestId)) return undefined;
+    inFlightRef.current.add(requestId);
+    setPendingIds(new Set(inFlightRef.current));
     try {
-      const { request } = await markPlayingMutation.mutateAsync({ requestId });
-      // Real rooms already announce this through their Socket.IO event.
-      if (demo) toast.success('Now playing in your demo', { description: `${request.track.title} by ${request.track.artist} is now at the top of the room. No audio is played.` });
-    } catch (error) {
-      toast.error("Couldn't update now playing", {
-        description: getApiErrorMessage(error, 'The track status was not changed. Please try again.'),
-      });
+      return await action();
+    } finally {
+      inFlightRef.current.delete(requestId);
+      setPendingIds(new Set(inFlightRef.current));
     }
   };
 
-  const handleMarkAsPlayed = async (requestId: string) => {
-    try {
-      const { request } = await markPlayedMutation.mutateAsync({ requestId });
-      toast.success('Track marked as played', { description: `${request.track.title} by ${request.track.artist} is now in the room's tracklist.` });
-    } catch (error) {
-      toast.error("Couldn't mark the track as played", {
-        description: getApiErrorMessage(error, 'The track status was not changed. Please try again.'),
+  const handleUndoMarkAsPlaying = (requestId: string) =>
+    runRowAction(requestId, async () => {
+      try {
+        await undoPlayingMutation.mutateAsync({ requestId });
+      } catch (error) {
+        toast.error("Couldn't undo now playing", {
+          description: getApiErrorMessage(error, 'The playback change was not undone. Please try again.'),
+        });
+      }
+    });
+
+  const handleMarkAsPlaying = (requestId: string) => {
+    if (inFlightRef.current.has(requestId)) return;
+    const target = requestsQuery.data?.requests.find((item) => item._id === requestId);
+    const isReplay = target?.status === 'played';
+    const toastId = !isReplay ? `playing-${requestId}` : undefined;
+
+    const settled = runRowAction(requestId, async () => {
+      try {
+        const result = await markPlayingMutation.mutateAsync({ requestId });
+        if (result.changed === false && toastId) {
+          toast.dismiss(toastId);
+        }
+        return result;
+      } catch (error) {
+        toast.error("Couldn't update now playing", {
+          ...(toastId ? { id: toastId } : {}),
+          description: getApiErrorMessage(error, 'The track status was not changed. Please try again.'),
+        });
+        return undefined;
+      }
+    });
+
+    const showUndoToast = (title: string, artist: string, id?: string) => {
+      let undoTriggered = false;
+      const shownId = toast.success(demo ? 'Now playing in your demo' : 'Now playing', {
+        ...(id ? { id } : {}),
+        description: demo
+          ? `${title} by ${artist} is now at the top of the room. No audio is played.`
+          : `${title} by ${artist}`,
+        action: {
+          label: 'Undo',
+          onClick: () => {
+            if (undoTriggered) return;
+            undoTriggered = true;
+            toast.dismiss(shownId);
+            void settled.then((result) => {
+              if (!result || result.changed === false) return;
+              void handleUndoMarkAsPlaying(result.request._id);
+            });
+          },
+        },
       });
+    };
+
+    if (!isReplay && target) {
+      showUndoToast(target.track.title, target.track.artist, toastId);
+      return;
     }
+
+    void settled.then((result) => {
+      if (!result || result.changed === false) return;
+      showUndoToast(result.request.track.title, result.request.track.artist);
+    });
   };
 
-  const handleDeleteRequest = async (requestId: string) => {
-    const track = requestsQuery.data?.requests.find((request) => request._id === requestId)?.track;
-    try {
-      await removeRequestMutation.mutateAsync({ requestId });
-      toast.success('Request removed', { description: track ? `${track.title} by ${track.artist} has been removed from the queue.` : 'The song request has been removed from this room.' });
-    } catch (error) {
-      toast.error("Couldn't remove the request", {
-        description: getApiErrorMessage(error, 'The request is still in the queue. Please try again.'),
-      });
+  const handleMarkAsPlayed = (requestId: string) =>
+    runRowAction(requestId, async () => {
+      const track = requestsQuery.data?.requests.find((item) => item._id === requestId)?.track;
+      const toastId = `played-${requestId}`;
+
+      try {
+        await markPlayedMutation.mutateAsync({ requestId });
+        toast.success('Track marked as played', {
+          id: toastId,
+          description: track
+            ? `${track.title} by ${track.artist} is now in the room's tracklist.`
+            : "The track is now in the room's tracklist.",
+        });
+      } catch (error) {
+        toast.error("Couldn't mark the track as played", {
+          id: toastId,
+          description: getApiErrorMessage(error, 'The track status was not changed. Please try again.'),
+        });
+      }
+    });
+
+  const handleDeleteRequest = (requestId: string) =>
+    runRowAction(requestId, async () => {
+      const request = requestsQuery.data?.requests.find((item) => item._id === requestId);
+      const track = request?.track;
+      const wasPlayed = request?.status === 'played';
+      const toastId = `deleted-${requestId}`;
+
+      try {
+        await removeRequestMutation.mutateAsync({ requestId });
+        toast.success('Request removed', {
+          id: toastId,
+          description: track
+            ? `${track.title} by ${track.artist} has been removed from ${wasPlayed ? 'the played history' : 'the queue'}.`
+            : 'The song request has been removed from this room.',
+        });
+      } catch (error) {
+        toast.error("Couldn't remove the request", {
+          id: toastId,
+          description: getApiErrorMessage(
+            error,
+            wasPlayed
+              ? 'The track is still in the played history. Please try again.'
+              : 'The request is still in the queue. Please try again.'
+          ),
+        });
+      }
+    });
+
+  const { activeRequests, playedRequests } = useMemo(() => {
+    const active: SongRequest[] = [];
+    const played: SongRequest[] = [];
+
+    for (const request of requestsQuery.data?.requests ?? []) {
+      if (request.status === 'played') {
+        played.push(request);
+      } else {
+        active.push(request);
+      }
     }
-  };
 
-  const requests = useMemo(() => {
-    const activeRequests =
-      requestsQuery.data?.requests.filter(
-        (request) => request.status !== 'played'
-      ) ?? [];
-
-    return sortRequestsForAdminDisplay(activeRequests);
+    return {
+      activeRequests: sortRequestsForAdminDisplay(active),
+      playedRequests: sortPlayedRequestsForAdminDisplay(played),
+    };
   }, [requestsQuery.data?.requests]);
+
+  const visibleRequests = activeTab === 'queue' ? activeRequests : playedRequests;
+
+  const firstPendingId = useMemo(
+    () => activeRequests.find((item) => item.status === 'pending')?._id,
+    [activeRequests]
+  );
 
   const matchQueries = useMemo<LibraryMatchTrackQuery[]>(
     () =>
-      requests.map((req) => ({
+      visibleRequests.map((req) => ({
         id: req._id,
         title: req.track.title,
         artist: req.track.artist,
       })),
-    [requests]
+    [visibleRequests]
   );
 
   const libraryMatchQuery = useLibraryMatchQuery(matchQueries, {
-    enabled: !demo && requests.length > 0,
+    enabled: !demo && visibleRequests.length > 0,
   });
+
+  const handleTabKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
+      event.preventDefault();
+      const nextTab: AdminRequestTab = activeTab === 'queue' ? 'played' : 'queue';
+      setActiveTab(nextTab);
+      (nextTab === 'queue' ? queueTabRef : playedTabRef).current?.focus();
+    } else if (event.key === 'Home') {
+      event.preventDefault();
+      setActiveTab('queue');
+      queueTabRef.current?.focus();
+    } else if (event.key === 'End') {
+      event.preventDefault();
+      setActiveTab('played');
+      playedTabRef.current?.focus();
+    }
+  };
 
   if (roomQuery.isLoading || requestsQuery.isLoading) {
     return <div>Loading requests...</div>;
@@ -287,55 +455,132 @@ const RequestListAdmin: React.FC = () => {
 
   return (
     <div className="mt-2 w-full sm:mt-8">
-      {requests.length === 0 ? (
-        <div className="flex h-[360px] flex-col items-center justify-center rounded-xl border border-border/50 bg-card px-5 sm:h-[500px]">
-          {/* Illustration */}
-
-          <div className="relative mb-8">
-            <div className="absolute inset-0 scale-125 rounded-full bg-primary/5 blur-xl" />
-
-            <div className="relative flex size-28 items-center justify-center rounded-full border border-border bg-background">
-              <PackageOpen className="size-12 text-muted-foreground" />
-            </div>
-          </div>
-
-          {/* Content */}
-
-          <div className="max-w-md text-center">
-            <h4 className="mb-2 text-2xl font-semibold tracking-tight sm:text-3xl">
-              The Queue is Empty!
-            </h4>
-
-            <p className="mb-8 text-foreground/70 tracking-tight font-normal">
-              When guests add songs to the request list, they'll appear here for
-              you to manage.
-            </p>
-          </div>
+      <div className="mb-3 flex items-center justify-between gap-2">
+        <div
+          role="tablist"
+          aria-label="Request list views"
+          onKeyDown={handleTabKeyDown}
+          className="inline-flex rounded-lg border bg-muted/40 p-0.5"
+        >
+          <button
+            ref={queueTabRef}
+            id="admin-requests-tab-queue"
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'queue'}
+            aria-controls="admin-requests-panel-queue"
+            tabIndex={activeTab === 'queue' ? 0 : -1}
+            onClick={() => setActiveTab('queue')}
+            className={cn(
+              'inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
+              activeTab === 'queue'
+                ? 'bg-background text-foreground shadow-xs'
+                : 'text-muted-foreground hover:text-foreground'
+            )}
+          >
+            <span>Queue</span>
+            <span className="rounded-full bg-muted px-1.5 py-0.5 text-[11px] leading-none tabular-nums text-muted-foreground">
+              {activeRequests.length}
+            </span>
+          </button>
+          <button
+            ref={playedTabRef}
+            id="admin-requests-tab-played"
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'played'}
+            aria-controls="admin-requests-panel-played"
+            tabIndex={activeTab === 'played' ? 0 : -1}
+            onClick={() => setActiveTab('played')}
+            className={cn(
+              'inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
+              activeTab === 'played'
+                ? 'bg-background text-foreground shadow-xs'
+                : 'text-muted-foreground hover:text-foreground'
+            )}
+          >
+            <span>Played</span>
+            <span className="rounded-full bg-muted px-1.5 py-0.5 text-[11px] leading-none tabular-nums text-muted-foreground">
+              {playedRequests.length}
+            </span>
+          </button>
         </div>
-      ) : (
-        <>
+      </div>
+
+      <div
+        id={`admin-requests-panel-${activeTab}`}
+        role="tabpanel"
+        aria-labelledby={`admin-requests-tab-${activeTab}`}
+      >
+        {visibleRequests.length === 0 ? (
+          activeTab === 'queue' ? (
+            <div className="flex h-[360px] flex-col items-center justify-center rounded-xl border border-border/50 bg-card px-5 sm:h-[500px]">
+              {/* Illustration */}
+
+              <div className="relative mb-8">
+                <div className="absolute inset-0 scale-125 rounded-full bg-primary/5 blur-xl" />
+
+                <div className="relative flex size-28 items-center justify-center rounded-full border border-border bg-background">
+                  <PackageOpen className="size-12 text-muted-foreground" />
+                </div>
+              </div>
+
+              {/* Content */}
+
+              <div className="max-w-md text-center">
+                <h4 className="mb-2 text-2xl font-semibold tracking-tight sm:text-3xl">
+                  The Queue is Empty!
+                </h4>
+
+                <p className="mb-8 text-foreground/70 tracking-tight font-normal">
+                  When guests add songs to the request list, they'll appear here for
+                  you to manage.
+                </p>
+              </div>
+            </div>
+          ) : (
+            <div className="flex h-[360px] flex-col items-center justify-center rounded-xl border border-border/50 bg-card px-5 sm:h-[500px]">
+              <div className="relative mb-8">
+                <div className="absolute inset-0 scale-125 rounded-full bg-primary/5 blur-xl" />
+
+                <div className="relative flex size-28 items-center justify-center rounded-full border border-border bg-background">
+                  <History className="size-12 text-muted-foreground" />
+                </div>
+              </div>
+
+              <div className="max-w-md text-center">
+                <h4 className="mb-2 text-2xl font-semibold tracking-tight sm:text-3xl">
+                  No Played Tracks Yet
+                </h4>
+
+                <p className="mb-8 text-foreground/70 tracking-tight font-normal">
+                  Tracks you mark as played will appear here so you can review your
+                  set or replay them anytime.
+                </p>
+              </div>
+            </div>
+          )
+        ) : (
           <ScrollArea className="h-[min(700px,calc(100dvh-10rem))] min-h-[420px] w-full rounded-xl border bg-background">
-            <AnimatedList delay={60}>
-              {requests.map((request, index) => (
+            <AnimatedList key={activeTab} delay={60}>
+              {visibleRequests.map((request, index) => (
                 <AdminRequestRow
                   key={request._id}
                   request={request}
                   index={index}
-                  statusLabel={getQueueStatusLabel(request, requests)}
+                  statusLabel={getQueueStatusLabel(request, firstPendingId)}
                   crateMatch={libraryMatchQuery.data?.matches[request._id]}
                   hasLibrary={Boolean(!demo && libraryMatchQuery.data?.hasLibrary)}
                   onMarkAsPlaying={handleMarkAsPlaying}
                   onMarkAsPlayed={handleMarkAsPlayed}
                   onDeleteRequest={handleDeleteRequest}
-                  actionPending={
-                    markPlayingMutation.isPending || markPlayedMutation.isPending || removeRequestMutation.isPending
-                  }
+                  actionPending={pendingIds.has(request._id)}
                 />
               ))}
             </AnimatedList>
           </ScrollArea>
-        </>
-      )}
+        )}
+      </div>
     </div>
   );
 };

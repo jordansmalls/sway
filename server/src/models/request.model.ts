@@ -81,6 +81,13 @@ const requestSchema = new Schema(
             type: Date,
             default: null,
         },
+        // Internal link to the playing row demoted when this row started playing.
+        // Hidden from default queries and JSON serialization; undo selects it explicitly.
+        demotedRequestId: {
+            type: Schema.Types.ObjectId,
+            ref: "Request",
+            select: false,
+        },
         // A required subdocument (not a nested path) so `track` is typed as always present.
         track: { type: trackSchema, required: true },
     },
@@ -88,6 +95,13 @@ const requestSchema = new Schema(
         timestamps: true,
     },
 );
+
+const hideInternalFields = (_doc: unknown, ret: Record<string, unknown>) => {
+    delete ret.demotedRequestId;
+    return ret;
+};
+requestSchema.set("toJSON", { transform: hideInternalFields });
+requestSchema.set("toObject", { transform: hideInternalFields });
 
 requestSchema.index({ "track.spotifyTrackId": 1 });
 requestSchema.index({ roomId: 1 }, {

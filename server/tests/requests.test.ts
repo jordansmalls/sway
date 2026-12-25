@@ -63,6 +63,116 @@ describe("Request queue", () => {
         await request(app).get(`/api/requests/${missing}/filter?status=pending`).expect(404);
     });
 
+    it("supports ?scope=active to return only pending and playing requests", async () => {
+        const base = (id: string, status: "pending" | "playing" | "played" | "rejected", votes: number) => ({
+            roomId,
+            status,
+            votes,
+            requestedBy: "Guest",
+            guestId: "hidden-guest",
+            track: {
+                spotifyTrackId: id,
+                title: id,
+                artist: "Artist",
+                spotifyLink: `https://open.spotify.com/track/${id}`,
+                spotifyURI: `spotify:track:${id}`,
+            },
+        });
+        await SongRequest.create([
+            base("queued-low", "pending", 1),
+            base("queued-high", "pending", 5),
+            base("now-playing", "playing", 3),
+            base("finished", "played", 10),
+            base("declined", "rejected", 8),
+        ]);
+
+        const active = await request(app).get(`/api/requests/${roomId}/requests?scope=active`).expect(200);
+        expect(active.body.requests.map((item: { track: { spotifyTrackId: string } }) => item.track.spotifyTrackId))
+            .toEqual(["queued-high", "now-playing", "queued-low"]);
+        expect(active.body.requests.every((item: { status: string }) => ["pending", "playing"].includes(item.status))).toBe(true);
+
+        const all = await request(app).get(`/api/requests/${roomId}/requests`).expect(200);
+        expect(all.body.requests).toHaveLength(5);
+    });
+
+    it("returns 404 for invalid ObjectIds instead of 500 CastErrors", async () => {
+        for (const path of [
+            "/api/requests/not-an-id/requests",
+            "/api/requests/not-an-id/requests?scope=active",
+            "/api/requests/not-an-id/filter?status=pending",
+            "/api/requests/not-an-id",
+        ]) {
+            const response = await request(app).get(path).expect(404);
+            expect(response.body).toEqual({
+                success: false,
+                error: "Resource not found",
+                message: expect.any(String),
+            });
+        }
+    });
+
+    it("includes roomId in request:deleted emits on delete and replay undo", async () => {
+        const auth = await request(app).post("/api/auth").send({ email: "dj-del@example.com", password: "password123" });
+        const cookies = auth.headers["set-cookie"];
+        const cookie = String(Array.isArray(cookies) ? cookies[0] : cookies).split(";")[0]!;
+        const ownedRoom = await Room.create({
+            roomName: "Owned",
+            roomDescription: "Delete emit tests",
+            roomCode: "DELRM",
+            roomCreator: auth.body.user._id,
+        });
+        const ownedRoomId = String(ownedRoom._id);
+
+        const toDelete = await SongRequest.create({
+            roomId: ownedRoomId,
+            status: "pending",
+            track: {
+                spotifyTrackId: "del-track",
+                title: "Delete Me",
+                artist: "Artist",
+                spotifyLink: "https://open.spotify.com/track/del-track",
+                spotifyURI: "spotify:track:del-track",
+            },
+        });
+        emit.mockClear();
+
+        await request(app)
+            .delete(`/api/requests/${toDelete._id}/delete`)
+            .set("Cookie", cookie)
+            .expect(200);
+        expect(emit).toHaveBeenCalledWith("request:deleted", {
+            roomId: ownedRoomId,
+            requestId: String(toDelete._id),
+        });
+
+        const playedOriginal = await SongRequest.create({
+            roomId: ownedRoomId,
+            status: "played",
+            track: {
+                spotifyTrackId: "replay-track",
+                title: "Replay Me",
+                artist: "Artist",
+                spotifyLink: "https://open.spotify.com/track/replay-track",
+                spotifyURI: "spotify:track:replay-track",
+            },
+        });
+        const replayRes = await request(app)
+            .put(`/api/requests/${playedOriginal._id}/mark-playing`)
+            .set("Cookie", cookie)
+            .expect(200);
+        const replayId = replayRes.body.request._id;
+        emit.mockClear();
+
+        await request(app)
+            .put(`/api/requests/${replayId}/undo-playing`)
+            .set("Cookie", cookie)
+            .expect(200);
+        expect(emit).toHaveBeenCalledWith("request:deleted", {
+            roomId: ownedRoomId,
+            requestId: replayId,
+        });
+    });
+
     it("uses oldest-first order for ties and moves a song up when voted for", async () => {
         const first = await add();
         const second = await add({ ...track, id: "track-two", name: "Second song" });

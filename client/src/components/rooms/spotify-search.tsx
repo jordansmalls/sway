@@ -73,8 +73,10 @@ const SpotifySearch = ({ onTrackSelect, allowExplicit = true }: SpotifySearchTes
             {getApiErrorMessage(searchQuery.error, 'Failed to fetch tracks. Please try again.')}
           </div>
         )}
-        {demo && canSearch && searchQuery.isSuccess && !searchQuery.isFetching && results.length === 0 && (
-          <p className="mt-2 text-sm text-muted-foreground">No tracks found. Try another title or artist.</p>
+        {canSearch && searchQuery.isSuccess && !searchQuery.isFetching && results.length === 0 && (
+          <div className="absolute z-50 mt-1 w-full rounded-lg bg-popover p-3 text-sm text-muted-foreground shadow-md ring-1 ring-foreground/10">
+            No tracks found. Try another title or artist.
+          </div>
         )}
 
         {!searchQuery.isFetching && results.length > 0 && (

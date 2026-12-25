@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query"
 
+import type { AnalyticsSong, AnalyticsTotals } from "@/api/analytics"
 import { apiClient } from "@/api/client"
 import type { ApiMessageResponse, Room, User } from "@/api/types"
 import { disconnectSocket } from "@/lib/socket"
@@ -28,6 +29,8 @@ type ActiveRoomStatusResponse = {
 type InactiveRoomsResponse = {
   success: true
   inactiveRooms: (Room & {
+    uniqueGuests: number
+    peakConcurrentGuests: number
     requestsPlayed: number
     requestsTotal: number
   })[]
@@ -36,6 +39,21 @@ type InactiveRoomsResponse = {
 type fetchUserIdResponse = {
   success: true
   userId: string
+}
+
+export type PublicProfileResponse = {
+  success: true
+  user: {
+    _id: string
+    username: string
+    createdAt: string
+  }
+  totals: AnalyticsTotals
+  songs: {
+    mostRequested: AnalyticsSong[]
+    mostPlayed: AnalyticsSong[]
+    mostUpvoted: AnalyticsSong[]
+  }
 }
 
 export type UpdateProfileInput = {
@@ -56,6 +74,8 @@ export const userKeys = {
   activeRoom: (userId: string) =>
     [...userKeys.all, userId, "rooms", "active"] as const,
   userId: (username: string) => [...userKeys.all, username, "id"] as const,
+  publicProfile: (username: string) =>
+    [...userKeys.all, username, "profile"] as const,
   activeRoomStatus: (userId: string) =>
     [...userKeys.all, userId, "has-active-room"] as const,
   inactiveRooms: (userId: string) =>
@@ -114,6 +134,15 @@ export async function getInactiveRooms(userId: string) {
 export async function fetchUserId(username: string) {
   const { data } = await apiClient.get<fetchUserIdResponse>(
     `/api/users/${encodeURIComponent(username)}/id`
+  )
+  return data
+}
+
+export async function getPublicProfile(
+  username: string
+): Promise<PublicProfileResponse> {
+  const { data } = await apiClient.get<PublicProfileResponse>(
+    `/api/users/${encodeURIComponent(username)}/profile`
   )
   return data
 }
@@ -195,6 +224,14 @@ export function useFetchUserIdQuery(username: string) {
   return useQuery({
     queryKey: userKeys.userId(username),
     queryFn: () => fetchUserId(username),
+    enabled: username.length > 0,
+  })
+}
+
+export function usePublicProfileQuery(username: string) {
+  return useQuery({
+    queryKey: userKeys.publicProfile(username),
+    queryFn: () => getPublicProfile(username),
     enabled: username.length > 0,
   })
 }

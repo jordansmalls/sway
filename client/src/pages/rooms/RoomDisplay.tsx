@@ -1,8 +1,10 @@
 import { SwayLogo } from '@/components/sway-logo';
+import { Users } from 'lucide-react';
 import { Link, useParams } from 'react-router-dom';
 
 import { useRoomDetailsQuery } from '@/api/rooms';
 import { AppLoading } from '@/components/app-loading';
+import { useRoomRealtime } from '@/hooks/use-room-realtime';
 import NotFound from '@/pages/def/NotFound';
 import { useDemoSession } from '@/components/demo/demo-context';
 import { cn } from '@/lib/utils';
@@ -14,6 +16,8 @@ export default function RoomDisplay() {
   const { data, isLoading, isError } = useRoomDetailsQuery(roomCode);
   const room = data?.roomDetails;
 
+  useRoomRealtime(room?._id ?? '', roomCode, { role: 'display' });
+
   if (isLoading) {
     return <AppLoading label="Opening room display" className="min-h-svh" />;
   }
@@ -21,6 +25,8 @@ export default function RoomDisplay() {
   if (isError || !room) {
     return <NotFound />;
   }
+
+  const liveGuests = room.active ? (room.liveGuests ?? 0) : 0;
 
   return (
     <main className={cn('room-display bg-white text-zinc-950 dark:bg-background dark:text-foreground', demo ? 'min-h-full' : 'min-h-svh')}>
@@ -30,6 +36,13 @@ export default function RoomDisplay() {
         </div>
 
         <div className={cn('max-w-3xl', demo ? 'mt-4' : 'mt-8 sm:mt-10')}>
+          {liveGuests > 0 ? (
+            <div className="mb-3 inline-flex items-center gap-2 rounded-full border border-zinc-200 bg-zinc-50 px-3.5 py-1 text-xs font-medium tabular-nums text-zinc-700 dark:border-border dark:bg-card dark:text-foreground">
+              <span className="size-2 rounded-full bg-emerald-500" />
+              <Users className="size-3.5 text-zinc-500 dark:text-muted-foreground" />
+              <span>{liveGuests.toLocaleString()} {liveGuests === 1 ? 'person' : 'people'} in the room</span>
+            </div>
+          ) : null}
           <h1 className={cn('font-semibold leading-[1.05] tracking-[-0.05em]', demo ? 'text-3xl sm:text-4xl' : 'text-4xl sm:text-5xl lg:text-6xl')}>
             {room.roomName}
           </h1>

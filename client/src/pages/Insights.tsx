@@ -3,6 +3,7 @@ import {
   CalendarDays,
   CheckCheck,
   CheckCircle2,
+  Download,
   FileDown,
   ListOrdered,
   Upload,
@@ -10,18 +11,16 @@ import {
 import { Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, XAxis } from "recharts"
 
 import {
+  useAnalyticsSummaryQuery,
+  useAttendanceAnalyticsQuery,
   useGlobalArtistsQuery,
   useGlobalTotalsQuery,
   useGlobalTracksQuery,
-  useAnalyticsTotalsQuery,
-  useMostPlayedArtistsQuery,
-  useMostPlayedSongsQuery,
-  useMostRequestedSongsQuery,
-  useMostUpvotedSongsQuery,
   type GlobalTrack,
   type AnalyticsSong,
 } from "@/api/analytics"
 import { useLibraryTrendsQuery } from "@/api/library"
+import { TracklistExportDropdown } from "@/components/dropdowns/tracklist-export-dropdown"
 import { LibraryTrendsSection } from "@/components/library/library-trends-section"
 import { SeratoImportDialog } from "@/components/library/serato-import-dialog"
 import { Button } from "@/components/ui/button"
@@ -48,7 +47,13 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
-import { useCurrentUser } from "@/api/users"
+import { useCurrentUser, useInactiveRoomsQuery } from "@/api/users"
+
+const dateFormatter = new Intl.DateTimeFormat("en", {
+  month: "short",
+  day: "numeric",
+  year: "numeric",
+})
 
 const artistChartConfig = {
   playCount: {
@@ -58,13 +63,13 @@ const artistChartConfig = {
 } satisfies ChartConfig
 
 const requestMixChartConfig = {
-  received: {
-    label: "Requests received",
-    color: "var(--color-chart-1)",
-  },
   played: {
-    label: "Requests played",
+    label: "Played",
     color: "var(--color-chart-4)",
+  },
+  notPlayed: {
+    label: "Not played",
+    color: "var(--color-chart-1)",
   },
 } satisfies ChartConfig
 
@@ -72,6 +77,17 @@ const globalArtistChartConfig = {
   requests: {
     label: "Requests",
     color: "var(--color-chart-3)",
+  },
+} satisfies ChartConfig
+
+const attendanceChartConfig = {
+  uniqueGuests: {
+    label: "Unique guests",
+    color: "var(--color-chart-2)",
+  },
+  requestsReceived: {
+    label: "Requests",
+    color: "var(--color-chart-1)",
   },
 } satisfies ChartConfig
 
@@ -92,11 +108,7 @@ function formatDate(value: string | null) {
     return "Not played"
   }
 
-  return new Intl.DateTimeFormat("en", {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-  }).format(new Date(value))
+  return dateFormatter.format(new Date(value))
 }
 
 function getInitials(title: string) {
@@ -328,28 +340,28 @@ export default function Insights() {
   const user = useCurrentUser()
   const userId = user?._id ?? ""
   const [importDialogOpen, setImportDialogOpen] = useState(false)
-  const totalsQuery = useAnalyticsTotalsQuery(userId)
-  const artistsQuery = useMostPlayedArtistsQuery(userId)
-  const requestedSongsQuery = useMostRequestedSongsQuery(userId)
-  const playedSongsQuery = useMostPlayedSongsQuery(userId)
-  const upvotedSongsQuery = useMostUpvotedSongsQuery(userId)
+  const summaryQuery = useAnalyticsSummaryQuery(userId)
+  const attendanceQuery = useAttendanceAnalyticsQuery(userId)
+  const inactiveRoomsQuery = useInactiveRoomsQuery(userId)
   const globalTotalsQuery = useGlobalTotalsQuery()
   const globalTracksQuery = useGlobalTracksQuery()
   const globalArtistsQuery = useGlobalArtistsQuery()
   const libraryTrendsQuery = useLibraryTrendsQuery({ enabled: Boolean(userId) })
 
-  const totals = totalsQuery.data
+  const summary = summaryQuery.data
+  const totals = summary?.totals
   const globalTotals = globalTotalsQuery.data
+  const received = totals?.requestsReceived ?? 0
+  const played = Math.min(totals?.requestsPlayed ?? 0, received)
+  const notPlayed = Math.max(received - played, 0)
   const requestPlayRate =
-    totals?.requestsReceived && totals.requestsReceived > 0
-      ? (totals.requestsPlayed / totals.requestsReceived) * 100
-      : 0
+    received > 0 ? (played / received) * 100 : 0
   const averageRequestsPerRoom =
     totals?.roomsHosted && totals.roomsHosted > 0
       ? totals.requestsReceived / totals.roomsHosted
       : 0
   const artists =
-    artistsQuery.data?.artists
+    summary?.mostPlayedArtists
       .slice(0, 8)
       .map((artist) => ({
         artist:
@@ -360,14 +372,14 @@ export default function Insights() {
       })) ?? []
   const requestMixData = [
     {
-      name: "Received",
-      value: totals?.requestsReceived ?? 0,
-      fill: "var(--color-received)",
+      name: "Played",
+      value: played,
+      fill: "var(--color-played)",
     },
     {
-      name: "Played",
-      value: totals?.requestsPlayed ?? 0,
-      fill: "var(--color-played)",
+      name: "Not played",
+      value: notPlayed,
+      fill: "var(--color-notPlayed)",
     },
   ]
   const globalArtists =
@@ -384,16 +396,62 @@ export default function Insights() {
           requests: getGlobalCount(artist),
         }
       }) ?? []
-  const isLoadingTotals = totalsQuery.isLoading && Boolean(userId)
+  const attendanceSummary = attendanceQuery.data?.summary
+  const attendanceRooms = (attendanceQuery.data?.rooms ?? []).map((room) => ({
+    room:
+      room.roomName.length > 14
+        ? `${room.roomName.slice(0, 14)}...`
+        : room.roomName,
+    uniqueGuests: room.uniqueGuests,
+    requestsReceived: room.requestsReceived,
+    peakConcurrentGuests: room.peakConcurrentGuests,
+  }))
+  const recentCompletedRooms = (
+    inactiveRoomsQuery.data?.inactiveRooms ?? []
+  ).slice(0, 6)
+  const isLoadingSummary = summaryQuery.isLoading && Boolean(userId)
+  const isLoadingInactiveRooms = inactiveRoomsQuery.isLoading && Boolean(userId)
   const hasError =
-    totalsQuery.isError ||
-    artistsQuery.isError ||
-    requestedSongsQuery.isError ||
-    playedSongsQuery.isError ||
-    upvotedSongsQuery.isError ||
+    summaryQuery.isError ||
+    attendanceQuery.isError ||
     globalTotalsQuery.isError ||
     globalTracksQuery.isError ||
     globalArtistsQuery.isError
+
+  const handleDownloadInsightsJson = () => {
+    if (!summary) return
+
+    const payload = {
+      exportedAt: new Date().toISOString(),
+      user: {
+        id: userId,
+        username: user?.username ?? null,
+      },
+      totals: summary.totals,
+      mostPlayedArtists: summary.mostPlayedArtists,
+      mostRequestedSongs: summary.mostRequestedSongs,
+      mostPlayedSongs: summary.mostPlayedSongs,
+      mostUpvotedSongs: summary.mostUpvotedSongs,
+    }
+
+    const blob = new Blob([JSON.stringify(payload, null, 2)], {
+      type: "application/json",
+    })
+    const url = window.URL.createObjectURL(blob)
+    const link = document.createElement("a")
+    const safeUser =
+      (user?.username ?? "dj")
+        .trim()
+        .replace(/[^a-z0-9-_]+/gi, "_")
+        .replace(/^_+|_+$/g, "") || "dj"
+
+    link.href = url
+    link.download = `${safeUser}_insights.json`
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    window.URL.revokeObjectURL(url)
+  }
 
   return (
     <>
@@ -440,28 +498,28 @@ export default function Insights() {
                   value={formatNumber(totals?.roomsHosted)}
                   description="Events with measurable request activity."
                   icon={CalendarDays}
-                  isLoading={isLoadingTotals}
+                  isLoading={isLoadingSummary}
                 />
                 <MetricCard
                   title="Requests Received"
                   value={formatNumber(totals?.requestsReceived)}
                   description="Total requests received all time."
                   icon={CheckCheck}
-                  isLoading={isLoadingTotals}
+                  isLoading={isLoadingSummary}
                 />
                 <MetricCard
                   title="Requests Played"
                   value={formatNumber(totals?.requestsPlayed)}
                   description={`You've played ${formatPercent(requestPlayRate)} of all received requests.`}
                   icon={CheckCircle2}
-                  isLoading={isLoadingTotals}
+                  isLoading={isLoadingSummary}
                 />
                 <MetricCard
                   title="Average Requests per Room"
                   value={averageRequestsPerRoom.toFixed(1)}
                   description="How engaged your audiences are."
                   icon={ListOrdered}
-                  isLoading={isLoadingTotals}
+                  isLoading={isLoadingSummary}
                 />
               </section>
 
@@ -475,7 +533,7 @@ export default function Insights() {
                     </CardDescription>
                   </CardHeader>
                   <CardContent>
-                    {artistsQuery.isLoading ? (
+                    {isLoadingSummary ? (
                       <Skeleton className="h-72 w-full" />
                     ) : artists.length > 0 ? (
                       <ChartContainer
@@ -515,9 +573,9 @@ export default function Insights() {
                     </CardDescription>
                   </CardHeader>
                   <CardContent>
-                    {isLoadingTotals ? (
+                    {isLoadingSummary ? (
                       <Skeleton className="h-72 w-full" />
-                    ) : totals?.requestsReceived ? (
+                    ) : received > 0 ? (
                       <div className="grid gap-4">
                         <ChartContainer
                           config={requestMixChartConfig}
@@ -545,24 +603,195 @@ export default function Insights() {
                         <div className="grid grid-cols-2 gap-3">
                           <div className="rounded-lg border p-3">
                             <div className="text-xs text-muted-foreground">
-                              Received
+                              Played
                             </div>
                             <div className="mt-1 text-xl font-semibold">
-                              {formatNumber(totals.requestsReceived)}
+                              {formatNumber(played)}
                             </div>
                           </div>
                           <div className="rounded-lg border p-3">
                             <div className="text-xs text-muted-foreground">
-                              Played
+                              Not played
                             </div>
                             <div className="mt-1 text-xl font-semibold">
-                              {formatNumber(totals.requestsPlayed)}
+                              {formatNumber(notPlayed)}
                             </div>
                           </div>
                         </div>
+                        <p className="text-center text-xs text-muted-foreground">
+                          {formatNumber(played)} of {formatNumber(received)} requests played ({formatPercent(requestPlayRate)}).
+                        </p>
                       </div>
                     ) : (
                       <EmptyState message="Request conversion appears once rooms start receiving requests." />
+                    )}
+                  </CardContent>
+                </Card>
+              </section>
+
+              <section className="grid gap-4">
+                <Card>
+                  <CardHeader>
+                    <CardTitle>Audience Turnout &amp; Engagement</CardTitle>
+                    <CardDescription>
+                      Compare unique guests who joined your recent rooms against the
+                      song requests they generated.
+                    </CardDescription>
+                  </CardHeader>
+                  <CardContent>
+                    {attendanceQuery.isLoading && Boolean(userId) ? (
+                      <Skeleton className="h-80 w-full" />
+                    ) : attendanceSummary && attendanceSummary.trackedRooms > 0 ? (
+                      <div className="space-y-4">
+                        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                          <div className="rounded-lg border p-3">
+                            <div className="text-xs text-muted-foreground">
+                              Unique Guests
+                            </div>
+                            <div className="mt-1 text-xl font-semibold tabular-nums">
+                              {formatNumber(attendanceSummary.totalUniqueGuests)}
+                            </div>
+                          </div>
+                          <div className="rounded-lg border p-3">
+                            <div className="text-xs text-muted-foreground">
+                              Avg Guests / Room
+                            </div>
+                            <div className="mt-1 text-xl font-semibold tabular-nums">
+                              {attendanceSummary.averageGuestsPerRoom.toFixed(1)}
+                            </div>
+                          </div>
+                          <div className="rounded-lg border p-3">
+                            <div className="text-xs text-muted-foreground">
+                              Peak Concurrent
+                            </div>
+                            <div className="mt-1 text-xl font-semibold tabular-nums">
+                              {formatNumber(attendanceSummary.highestPeakConcurrent)}
+                            </div>
+                          </div>
+                          <div className="rounded-lg border p-3">
+                            <div className="text-xs text-muted-foreground">
+                              Crowd Engagement
+                            </div>
+                            <div className="mt-1 text-xl font-semibold tabular-nums">
+                              {attendanceSummary.engagementRate}%
+                            </div>
+                            <div className="mt-0.5 text-[11px] text-muted-foreground">
+                              {attendanceSummary.requestsPerGuest.toFixed(2)} req/guest
+                            </div>
+                          </div>
+                        </div>
+                        <ChartContainer
+                          config={attendanceChartConfig}
+                          className="h-72 w-full"
+                        >
+                          <BarChart
+                            data={attendanceRooms}
+                            margin={{ left: 8, right: 8 }}
+                          >
+                            <CartesianGrid vertical={false} />
+                            <XAxis
+                              dataKey="room"
+                              tickLine={false}
+                              axisLine={false}
+                              tickMargin={10}
+                            />
+                            <ChartTooltip
+                              cursor={false}
+                              content={<ChartTooltipContent />}
+                            />
+                            <Bar
+                              dataKey="uniqueGuests"
+                              fill="var(--color-uniqueGuests)"
+                              radius={[6, 6, 2, 2]}
+                            />
+                            <Bar
+                              dataKey="requestsReceived"
+                              fill="var(--color-requestsReceived)"
+                              radius={[6, 6, 2, 2]}
+                            />
+                          </BarChart>
+                        </ChartContainer>
+                      </div>
+                    ) : (
+                      <EmptyState message="Audience turnout and engagement will appear once guests join your rooms." />
+                    )}
+                  </CardContent>
+                </Card>
+              </section>
+
+              <section className="grid gap-4">
+                <Card>
+                  <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                    <div>
+                      <CardTitle>Exports</CardTitle>
+                      <CardDescription>
+                        Download a JSON snapshot of your analytics or export
+                        tracklists from recent completed rooms.
+                      </CardDescription>
+                    </div>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="gap-1.5 self-start sm:self-auto"
+                      disabled={!summary}
+                      onClick={handleDownloadInsightsJson}
+                    >
+                      <Download className="size-3.5" />
+                      Download Insights JSON
+                    </Button>
+                  </CardHeader>
+                  <CardContent>
+                    {isLoadingInactiveRooms ? (
+                      <Skeleton className="h-44 w-full" />
+                    ) : inactiveRoomsQuery.isError ? (
+                      <div className="rounded-lg border border-destructive/30 bg-destructive/10 p-4 text-sm text-destructive">
+                        Completed rooms could not be loaded for tracklist export.
+                      </div>
+                    ) : recentCompletedRooms.length > 0 ? (
+                      <Table>
+                        <TableHeader>
+                          <TableRow>
+                            <TableHead>Room</TableHead>
+                            <TableHead className="hidden sm:table-cell">
+                              Completed
+                            </TableHead>
+                            <TableHead className="text-right">Played</TableHead>
+                            <TableHead className="text-right">Export</TableHead>
+                          </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                          {recentCompletedRooms.map((room) => (
+                            <TableRow key={room._id}>
+                              <TableCell>
+                                <div className="min-w-0">
+                                  <div className="truncate font-medium">
+                                    {room.roomName}
+                                  </div>
+                                  <div className="truncate text-xs text-muted-foreground">
+                                    {room.roomCode}
+                                  </div>
+                                </div>
+                              </TableCell>
+                              <TableCell className="hidden text-muted-foreground sm:table-cell">
+                                {formatDate(room.updatedAt ?? room.createdAt)}
+                              </TableCell>
+                              <TableCell className="text-right tabular-nums">
+                                {formatNumber(room.requestsPlayed)} /{" "}
+                                {formatNumber(room.requestsTotal)}
+                              </TableCell>
+                              <TableCell className="text-right">
+                                <TracklistExportDropdown
+                                  roomId={room._id}
+                                  roomName={room.roomName}
+                                  variant="outline"
+                                />
+                              </TableCell>
+                            </TableRow>
+                          ))}
+                        </TableBody>
+                      </Table>
+                    ) : (
+                      <EmptyState message="Completed rooms will appear here for one-click tracklist export." />
                     )}
                   </CardContent>
                 </Card>
@@ -589,11 +818,11 @@ export default function Insights() {
                     </CardDescription>
                   </CardHeader>
                   <CardContent>
-                    {requestedSongsQuery.isLoading ? (
+                    {isLoadingSummary ? (
                       <Skeleton className="h-80 w-full" />
                     ) : (
                       <SongsTable
-                        songs={requestedSongsQuery.data?.songs ?? []}
+                        songs={summary?.mostRequestedSongs ?? []}
                         metricLabel="Requests"
                         getMetricValue={(song) => song.requestCount}
                         emptyMessage="Requested songs will appear after guests submit tracks."
@@ -612,13 +841,13 @@ export default function Insights() {
                     </CardDescription>
                   </CardHeader>
                   <CardContent>
-                    {playedSongsQuery.isLoading ? (
+                    {isLoadingSummary ? (
                       <Skeleton className="h-80 w-full" />
                     ) : (
                       <SongsTable
-                        songs={playedSongsQuery.data?.songs ?? []}
-                        metricLabel="Requests"
-                        getMetricValue={(song) => song.requestCount}
+                        songs={summary?.mostPlayedSongs ?? []}
+                        metricLabel="Plays"
+                        getMetricValue={(song) => song.playCount}
                         emptyMessage="Played songs will appear once requests are marked played."
                       />
                     )}
@@ -635,11 +864,11 @@ export default function Insights() {
                     </CardDescription>
                   </CardHeader>
                   <CardContent>
-                    {upvotedSongsQuery.isLoading ? (
+                    {isLoadingSummary ? (
                       <Skeleton className="h-80 w-full" />
                     ) : (
                       <SongsTable
-                        songs={upvotedSongsQuery.data?.songs ?? []}
+                        songs={summary?.mostUpvotedSongs ?? []}
                         metricLabel="Votes"
                         getMetricValue={(song) => song.totalVotes}
                         emptyMessage="Upvoted songs will appear as guests vote on requests."

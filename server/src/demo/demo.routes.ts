@@ -100,6 +100,10 @@ demoRouter.use("/api", async (req, res) => {
     const ownRoom = (id: unknown) => id === room._id || id === room.roomCode;
     const dj = () => res.locals.role === "dj";
     const notFound = () => fail(res, 404, "That item is not part of your demo.");
+    const publicRequest = (request: (typeof requests)[number]) => {
+        const { demotedRequestId: _hidden, ...rest } = request;
+        return rest;
+    };
 
     if (req.method === "GET") {
         if (path === "/users/me") return ok({ user });
@@ -150,7 +154,14 @@ demoRouter.use("/api", async (req, res) => {
         const roomMatch = path.match(/^\/rooms\/([^/]+)(\/fetch\/(requests|spotify\/played))?$/);
         if (roomMatch) {
             if (!ownRoom(roomMatch[1])) return notFound();
-            if (!roomMatch[2]) return ok({ roomDetails: { ...room, djUsername: user.username, roomQr: await demoDisplayQr() } });
+            if (!roomMatch[2]) return ok({ roomDetails: {
+                ...room,
+                djUsername: user.username,
+                liveGuests: room.active ? (room.liveGuests ?? 24) : 0,
+                uniqueGuests: room.uniqueGuests ?? 38,
+                peakConcurrentGuests: room.peakConcurrentGuests ?? 29,
+                roomQr: await demoDisplayQr(),
+            } });
             const played = roomMatch[3] === "spotify/played";
             const rows = played
                 ? requests.filter((r) => r.status === "played").sort((a, b) => Date.parse(a.playedAt ?? "") - Date.parse(b.playedAt ?? ""))
@@ -164,12 +175,20 @@ demoRouter.use("/api", async (req, res) => {
         const listMatch = path.match(/^\/requests\/([^/]+)\/(requests|filter)$/);
         if (listMatch) {
             if (!ownRoom(listMatch[1])) return notFound();
-            return ok({ requests: requests.filter((r) => !req.query.status || r.status === req.query.status).sort((a, b) => b.votes - a.votes || Date.parse(a.createdAt) - Date.parse(b.createdAt) || a._id.localeCompare(b._id)) });
+            const activeOnly = listMatch[2] === "requests" && req.query.scope === "active";
+            return ok({
+                requests: requests
+                    .filter((r) => activeOnly
+                        ? r.status === "pending" || r.status === "playing"
+                        : !req.query.status || r.status === req.query.status)
+                    .sort((a, b) => b.votes - a.votes || Date.parse(a.createdAt) - Date.parse(b.createdAt) || a._id.localeCompare(b._id))
+                    .map(publicRequest),
+            });
         }
         const requestMatch = path.match(/^\/requests\/([^/]+)$/);
         if (requestMatch) {
             const item = requests.find((r) => r._id === requestMatch[1]);
-            return item ? ok({ request: item }) : notFound();
+            return item ? ok({ request: publicRequest(item) }) : notFound();
         }
         if (path === "/spotify/search") {
             const query = req.query.q;
@@ -193,6 +212,7 @@ demoRouter.use("/api", async (req, res) => {
         if (!ownRoom(body.roomId)) return notFound();
         const now = new Date().toISOString();
         room.active = false;
+        room.liveGuests = 0;
         room.endedAt = now;
         room.updatedAt = now;
         user.hasActiveRoom = false;
@@ -263,7 +283,7 @@ demoRouter.use("/api", async (req, res) => {
             session.votedIds.push(existing._id);
             existing.votes += 1;
             existing.updatedAt = new Date().toISOString();
-            if (await save(session, res)) return ok({ request: existing, alreadyQueued: true });
+            if (await save(session, res)) return ok({ request: publicRequest(existing), alreadyQueued: true });
             return;
         }
         if (requests.length >= 60) return fail(res, 400, "Demo request limit reached. Reset the demo to try again.");
@@ -273,10 +293,10 @@ demoRouter.use("/api", async (req, res) => {
         if (session.expiresAt.getTime() <= Date.now()) return fail(res, 410, "Your demo has expired. Start a new demo to keep exploring.");
         const item = demoRequest(track, room._id, String(body.requestedBy ?? "Demo guest").trim().slice(0, 40) || "Demo guest");
         requests.push(item);
-        if (await save(session, res)) return res.status(201).json({ success: true, request: item });
+        if (await save(session, res)) return res.status(201).json({ success: true, request: publicRequest(item) });
         return;
     }
-    const action = path.match(/^\/requests\/([^/]+)\/(mark-playing|mark-played|delete)$/);
+    const action = path.match(/^\/requests\/([^/]+)\/(mark-playing|mark-played|undo-playing|delete)$/);
     const isVote = req.method === "PUT" && path === "/requests/vote";
     if (isVote || (action && ((req.method === "PUT" && action[2] !== "delete") || (req.method === "DELETE" && action[2] === "delete")))) {
         if (!isVote && !dj()) return fail(res, 403, "Only the DJ can manage demo requests.");
@@ -288,16 +308,103 @@ demoRouter.use("/api", async (req, res) => {
             if (item.status !== "pending") return fail(res, 409, "Only queued songs can receive votes.");
             if (session.votedIds.includes(id)) return fail(res, 409, "You already voted for this song.");
             session.votedIds.push(id); item.votes += 1;
+            item.updatedAt = now;
+            if (await save(session, res)) return ok({ request: publicRequest(item), message: "Demo updated." });
+            return;
         } else if (action![2] === "delete") {
             session.requests = requests.filter((r) => r._id !== id);
+            item.updatedAt = now;
+            if (await save(session, res)) return ok({ request: publicRequest(item), message: "Demo updated." });
+            return;
         } else if (action![2] === "mark-playing") {
-            for (const other of requests) if (other.status === "playing" && other._id !== id) {
-                other.status = "played"; other.completedAt = now; other.updatedAt = now;
+            if (item.status === "playing") return ok({ request: publicRequest(item), changed: false, demoted: [], message: "Demo updated." });
+            if (item.status === "rejected") return fail(res, 409, "Invalid request status transition.");
+            let target = item;
+            if (item.status === "played") {
+                const existing = requests.find((r) => r._id !== item._id && r.track.spotifyTrackId === item.track.spotifyTrackId && ["pending", "playing"].includes(r.status));
+                if (existing?.status === "playing") return ok({ request: publicRequest(existing), changed: false, demoted: [], message: "Demo updated." });
+                if (existing) target = existing;
+                else {
+                    target = {
+                        ...item,
+                        _id: `demo-request-${randomBytes(12).toString("hex")}`,
+                        status: "playing",
+                        votes: 0,
+                        playedAt: now,
+                        completedAt: null,
+                        requestedBy: null,
+                        replayOf: item._id,
+                        demotedRequestId: undefined,
+                        createdAt: now,
+                        updatedAt: now,
+                        track: { ...item.track },
+                    };
+                    requests.push(target);
+                }
             }
-            item.status = "playing"; item.playedAt = now; item.completedAt = null;
-        } else { item.status = "played"; item.playedAt ??= now; item.completedAt = now; }
+            const demoted = [];
+            for (const other of requests) if (other.status === "playing" && other._id !== target._id) {
+                other.status = "played"; other.completedAt = now; other.updatedAt = now; delete other.demotedRequestId; demoted.push(other);
+            }
+            target.status = "playing"; target.playedAt = now; target.completedAt = null; target.updatedAt = now;
+            target.demotedRequestId = demoted.length === 1 ? demoted[0]!._id : undefined;
+            if (await save(session, res)) return ok({ request: publicRequest(target), changed: true, demoted: demoted.map(publicRequest), message: "Demo updated." });
+            return;
+        } else if (action![2] === "undo-playing") {
+            if (item.status === "pending") {
+                return ok({ request: publicRequest(item), changed: false, deleted: false, restored: null, message: "Playback undone." });
+            }
+            if (item.status !== "playing") return fail(res, 409, "Only a playing request can be undone.");
+            let previous: (typeof requests)[number] | undefined;
+            if (item.demotedRequestId) {
+                const candidate = requests.find((r) => r._id === item.demotedRequestId);
+                if (!candidate || candidate.status !== "played" || candidate.completedAt !== item.playedAt) {
+                    return fail(res, 409, "The previous request can no longer be restored.");
+                }
+                const conflicting = requests.some((r) =>
+                    r._id !== item._id && r._id !== candidate._id
+                    && r.track.spotifyTrackId === candidate.track.spotifyTrackId
+                    && ["pending", "playing"].includes(r.status),
+                );
+                if (conflicting) return fail(res, 409, "Can't undo because the previous song is queued again.");
+                previous = candidate;
+            }
+            if (previous) {
+                previous.status = "playing"; previous.completedAt = null; previous.updatedAt = now;
+            }
+            if (item.replayOf) {
+                session.requests = requests.filter((r) => r._id !== item._id);
+                session.votedIds = session.votedIds.filter((votedId) => votedId !== item._id);
+                if (await save(session, res)) {
+                    return ok({
+                        request: null,
+                        removedRequestId: item._id,
+                        changed: true,
+                        deleted: true,
+                        restored: previous ? publicRequest(previous) : null,
+                        message: "Playback undone and replay removed.",
+                    });
+                }
+                return;
+            }
+            item.status = "pending"; item.playedAt = null; item.completedAt = null; item.updatedAt = now;
+            delete item.demotedRequestId;
+            if (await save(session, res)) {
+                return ok({
+                    request: publicRequest(item),
+                    changed: true,
+                    deleted: false,
+                    restored: previous ? publicRequest(previous) : null,
+                    message: "Playback undone.",
+                });
+            }
+            return;
+        } else {
+            item.status = "played"; item.playedAt ??= now; item.completedAt = now;
+            delete item.demotedRequestId;
+        }
         item.updatedAt = now;
-        if (await save(session, res)) return ok({ request: item, message: "Demo updated." });
+        if (await save(session, res)) return ok({ request: publicRequest(item), changed: true, demoted: [], message: "Demo updated." });
         return;
     }
     return fail(res, 403, "This action is not available in the demo. Real accounts and external connections cannot be changed.");

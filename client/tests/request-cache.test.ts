@@ -1,6 +1,14 @@
 import { describe, expect, it } from "bun:test";
 import { QueryClient } from "@tanstack/react-query";
-import { optimisticallyUpdateRequest, requestKeys, sortRequestsForQueue, upsertRequestInRoomCache, type RequestsResponse } from "../src/api/request-cache";
+import {
+    optimisticallyUpdateRequest,
+    removeRequestFromCaches,
+    removeRequestFromRoomCache,
+    requestKeys,
+    sortRequestsForQueue,
+    upsertRequestInRoomCache,
+    type RequestsResponse,
+} from "../src/api/request-cache";
 import type { SongRequest } from "../src/api/types";
 
 const song = (id: string, offset: number, status: SongRequest["status"] = "pending"): SongRequest => ({
@@ -80,5 +88,131 @@ describe("Optimistic request cache", () => {
         expect(rows().find((row) => row._id === "c")?.completedAt).toBeTruthy();
         rollback();
         expect(rows().find((row) => row._id === "c")?.status).toBe("playing");
+    });
+    it("optimistically undoes a play swap and rolls back the undo on failure", () => {
+        const { client, rows } = setup();
+        const playedAt = "2026-02-01T00:00:00.000Z";
+        client.setQueryData(requestKeys.byRoom("room"), {
+            success: true,
+            requests: [
+                { ...song("a", 0, "pending") },
+                { ...song("target", 1, "playing"), playedAt },
+                { ...song("previous", 2, "played"), playedAt: "2026-01-01T00:00:00.000Z", completedAt: playedAt },
+            ],
+        });
+        const rollback = optimisticallyUpdateRequest(client, "target", "undo-playing");
+        expect(rows().find((row) => row._id === "target")).toMatchObject({ status: "pending", playedAt: null, completedAt: null });
+        expect(rows().find((row) => row._id === "previous")).toMatchObject({ status: "playing", completedAt: null });
+        rollback();
+        expect(rows().find((row) => row._id === "target")).toMatchObject({ status: "playing", playedAt });
+        expect(rows().find((row) => row._id === "previous")).toMatchObject({ status: "played", completedAt: playedAt });
+    });
+    it("removes a replay row on undo and restores it when undo fails", () => {
+        const { client, rows } = setup();
+        const playedAt = "2026-02-01T00:00:00.000Z";
+        client.setQueryData(requestKeys.byRoom("room"), {
+            success: true,
+            requests: [
+                { ...song("replay", 0, "playing"), replayOf: "original", playedAt },
+                { ...song("previous", 1, "played"), playedAt: "2026-01-01T00:00:00.000Z", completedAt: playedAt },
+            ],
+        });
+        const rollback = optimisticallyUpdateRequest(client, "replay", "undo-playing");
+        expect(rows().map((row) => row._id)).toEqual(["previous"]);
+        expect(rows()[0]).toMatchObject({ status: "playing", completedAt: null });
+        rollback();
+        expect(rows().find((row) => row._id === "replay")).toMatchObject({ status: "playing", replayOf: "original", playedAt });
+        expect(rows().find((row) => row._id === "previous")).toMatchObject({ status: "played", completedAt: playedAt });
+    });
+    it("ignores stale out-of-order socket updates based on updatedAt unless authoritative", () => {
+        const { client, rows } = setup();
+        const newer = { ...song("a", 0), votes: 5, updatedAt: new Date(5000).toISOString() };
+        const older = { ...song("a", 0), votes: 2, updatedAt: new Date(3000).toISOString() };
+        const sameTime = { ...song("a", 0), votes: 6, updatedAt: new Date(5000).toISOString() };
+
+        upsertRequestInRoomCache(client, newer);
+        expect(rows().find((row) => row._id === "a")?.votes).toBe(5);
+
+        // Strictly older packet must be ignored
+        upsertRequestInRoomCache(client, older);
+        expect(rows().find((row) => row._id === "a")?.votes).toBe(5);
+        expect(rows().find((row) => row._id === "a")?.updatedAt).toBe(newer.updatedAt);
+
+        // Equal or newer timestamp is applied
+        upsertRequestInRoomCache(client, sameTime);
+        expect(rows().find((row) => row._id === "a")?.votes).toBe(6);
+
+        // Authoritative mutation response bypasses the timestamp guard
+        upsertRequestInRoomCache(client, older, { authoritative: true });
+        expect(rows().find((row) => row._id === "a")?.votes).toBe(2);
+    });
+    it("syncs active-scope and full caches and evicts played/rejected tracks from active scope", () => {
+        const client = new QueryClient();
+        const allKey = requestKeys.byRoom("room");
+        const activeKey = requestKeys.byRoom("room", "active");
+        const playedTrack = song("old", 0, "played");
+        const queued = { ...song("a", 1, "pending"), updatedAt: new Date(2000).toISOString() };
+        const playing = { ...song("c", 2, "playing"), updatedAt: new Date(2000).toISOString() };
+
+        client.setQueryData(allKey, { success: true, requests: [playedTrack, queued, playing] });
+        client.setQueryData(activeKey, { success: true, requests: [queued, playing] });
+
+        const allRows = () => client.getQueryData<RequestsResponse>(allKey)!.requests;
+        const activeRows = () => client.getQueryData<RequestsResponse>(activeKey)!.requests;
+
+        // Upvote updates both caches and preserves local hasVoted
+        optimisticallyUpdateRequest(client, "a", "vote");
+        expect(allRows().find((r) => r._id === "a")).toMatchObject({ votes: 2, hasVoted: true });
+        expect(activeRows().find((r) => r._id === "a")).toMatchObject({ votes: 2, hasVoted: true });
+
+        // Socket update transitions playing track to played -> removed from active cache, kept in all cache
+        upsertRequestInRoomCache(client, { ...playing, status: "played", completedAt: new Date(3000).toISOString(), updatedAt: new Date(3000).toISOString() });
+        expect(allRows().find((r) => r._id === "c")?.status).toBe("played");
+        expect(activeRows().find((r) => r._id === "c")).toBeUndefined();
+
+        // Stale playing packet must not re-insert into active cache when full cache knows a newer timestamp
+        upsertRequestInRoomCache(client, { ...playing, status: "playing", updatedAt: new Date(2500).toISOString() });
+        expect(activeRows().find((r) => r._id === "c")).toBeUndefined();
+
+        // Transitioning back to playing (e.g. undo) with newer timestamp re-adds to active cache
+        upsertRequestInRoomCache(client, { ...playing, status: "playing", completedAt: null, updatedAt: new Date(4000).toISOString() });
+        expect(activeRows().find((r) => r._id === "c")?.status).toBe("playing");
+
+        // Rejected track is also evicted from active cache
+        upsertRequestInRoomCache(client, { ...queued, status: "rejected", updatedAt: new Date(5000).toISOString() });
+        expect(activeRows().find((r) => r._id === "a")).toBeUndefined();
+        expect(allRows().find((r) => r._id === "a")?.status).toBe("rejected");
+
+        // removeRequestFromRoomCache & removeRequestFromCaches clear both scopes
+        removeRequestFromRoomCache(client, "room", "c");
+        expect(activeRows().find((r) => r._id === "c")).toBeUndefined();
+        expect(allRows().find((r) => r._id === "c")).toBeUndefined();
+
+        upsertRequestInRoomCache(client, { ...song("d", 3, "pending"), updatedAt: new Date(6000).toISOString() });
+        expect(activeRows().map((r) => r._id)).toEqual(["d"]);
+        removeRequestFromCaches(client, "d");
+        expect(activeRows()).toEqual([]);
+        expect(allRows().find((r) => r._id === "d")).toBeUndefined();
+    });
+    it("optimistically removes played and demoted tracks from active-only cache and restores them on rollback", () => {
+        const client = new QueryClient();
+        const activeKey = requestKeys.byRoom("room", "active");
+        client.setQueryData(activeKey, { success: true, requests: [song("a", 0, "pending"), song("b", 1, "playing")] });
+        const activeRows = () => client.getQueryData<RequestsResponse>(activeKey)!.requests;
+
+        const rollbackPlaying = optimisticallyUpdateRequest(client, "a", "playing");
+        expect(activeRows().map((r) => [r._id, r.status])).toEqual([["a", "playing"]]);
+        rollbackPlaying();
+        expect(activeRows().map((r) => [r._id, r.status])).toEqual([["a", "pending"], ["b", "playing"]]);
+
+        const rollbackPlayed = optimisticallyUpdateRequest(client, "b", "played");
+        expect(activeRows().map((r) => r._id)).toEqual(["a"]);
+        rollbackPlayed();
+        expect(activeRows().map((r) => [r._id, r.status])).toEqual([["a", "pending"], ["b", "playing"]]);
+
+        // Does not create a partial full cache when only active cache is present
+        upsertRequestInRoomCache(client, { ...song("c", 2, "pending"), updatedAt: new Date(5000).toISOString() });
+        expect(client.getQueryData(requestKeys.byRoom("room"))).toBeUndefined();
+        expect(activeRows().map((r) => r._id)).toEqual(["a", "b", "c"]);
     });
 });

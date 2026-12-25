@@ -24,6 +24,9 @@ export type Room = {
   roomCreator?: string | User
   active: boolean
   allowExplicit: boolean
+  liveGuests?: number
+  uniqueGuests?: number
+  peakConcurrentGuests?: number
   scheduledAt?: string | null
   endedAt?: string | null
   djUsername?: string | null

@@ -1,5 +1,7 @@
 import type { Request as ExpressRequest, Response } from "express";
+import mongoose from "mongoose";
 import Vote from "../models/vote.model";
+import RoomVisit from "../models/room-visit.model";
 import User from "../models/user.model";
 import validator from "validator";
 import Room from "../models/room.model";
@@ -7,6 +9,7 @@ import Request from "../models/request.model";
 import { clearAuthToken } from "../utils/generate.jwt";
 import { userHasActiveRoom } from "../utils/user.has.active.room";
 import { isDuplicateKeyError } from "../utils/is.duplicate.key.error";
+import { fetchAnalyticsSummaryForUser } from "./analytics.controller";
 
 /**
  * @desc    Update user profile
@@ -231,15 +234,7 @@ export const updatePassword = async (req: ExpressRequest, res: Response) => {
 
 export const getUserProfile = async (req: ExpressRequest, res: Response) => {
     try {
-        const user = await User.findOne(req.user!._id);
-
-        if (!user) {
-            return res.status(404).json({
-                success: false,
-                error: "Resource not found",
-                message: "User not found.",
-            });
-        }
+        const user = req.user!;
 
         return res.status(200).json({
             success: true,
@@ -280,7 +275,9 @@ export const deleteAccount = async (req: ExpressRequest, res: Response) => {
             });
         }
 
-        await Vote.deleteMany({ roomId: { $in: await Room.find({ roomCreator: user._id }).distinct("_id") } });
+        const ownedRoomIds = await Room.find({ roomCreator: user._id }).distinct("_id");
+        await Vote.deleteMany({ roomId: { $in: ownedRoomIds } });
+        await RoomVisit.deleteMany({ roomId: { $in: ownedRoomIds } });
         user.active = false;
         await user.save();
 
@@ -311,16 +308,16 @@ export const deleteAccount = async (req: ExpressRequest, res: Response) => {
 export const fetchUserActiveRoom = async (req: ExpressRequest, res: Response) => {
     const { userId } = req.params;
 
-    if (!userId) {
+    if (!userId || typeof userId !== "string" || !mongoose.Types.ObjectId.isValid(userId)) {
         return res.status(400).json({
             success: false,
-            error: "Invalid Credentials: user ID missing",
+            error: "Invalid Credentials: invalid user ID",
             message: "We're having trouble, please try again.",
         });
     }
 
     try {
-        const user = await User.findById(userId);
+        const user = await User.findById(userId).select("_id").lean();
 
         if (!user) {
             return res.status(404).json({
@@ -330,7 +327,7 @@ export const fetchUserActiveRoom = async (req: ExpressRequest, res: Response) =>
             });
         }
 
-        const activeRoom = await Room.findOne({ roomCreator: userId, active: true });
+        const activeRoom = await Room.findOne({ roomCreator: user._id, active: true });
 
         if (!activeRoom) {
             return res.status(404).json({
@@ -363,18 +360,33 @@ export const fetchUserActiveRoom = async (req: ExpressRequest, res: Response) =>
 
 export const fetchUserHasActiveRoom = async (req: ExpressRequest, res: Response) => {
     const { userId } = req.params;
-    try {
-        const user = await User.findById(userId);
 
-        if (!user) {
-            return res.status(404).json({
-                success: false,
-                error: "Resource not found",
-                message: "User not found.",
-            });
+    if (!userId || typeof userId !== "string" || !mongoose.Types.ObjectId.isValid(userId)) {
+        return res.status(400).json({
+            success: false,
+            error: "Invalid Credentials: invalid user ID",
+            message: "We're having trouble, please try again.",
+        });
+    }
+
+    try {
+        let targetUserId = req.user!._id;
+
+        if (req.user!._id.toString() !== userId) {
+            const user = await User.findById(userId).select("_id").lean();
+
+            if (!user) {
+                return res.status(404).json({
+                    success: false,
+                    error: "Resource not found",
+                    message: "User not found.",
+                });
+            }
+
+            targetUserId = user._id;
         }
 
-        const hasActiveRoom = await userHasActiveRoom(user._id);
+        const hasActiveRoom = await userHasActiveRoom(targetUserId);
 
         return res.status(200).json({
             success: true,
@@ -409,7 +421,9 @@ export const fetchUserInactiveRooms = async (req: ExpressRequest, res: Response)
     }
 
     try {
-        const inactiveRooms = await Room.find({ roomCreator: userId, active: false }).lean();
+        const inactiveRooms = await Room.find({ roomCreator: userId, active: false })
+            .select("-roomQr")
+            .lean();
 
         if (inactiveRooms.length === 0) {
             return res.status(200).json({
@@ -440,6 +454,8 @@ export const fetchUserInactiveRooms = async (req: ExpressRequest, res: Response)
             return {
                 ...room,
                 allowExplicit: room.allowExplicit ?? true,
+                uniqueGuests: room.uniqueGuests ?? 0,
+                peakConcurrentGuests: room.peakConcurrentGuests ?? 0,
                 requestsPlayed: counts?.requestsPlayed ?? 0,
                 requestsTotal: counts?.requestsTotal ?? 0,
             };
@@ -490,6 +506,52 @@ export const fetchUserId = async (req: ExpressRequest, res: Response) => {
         return res.status(500).json({
             success: false,
             error: `Internal Server Error`,
+            message: "We're having trouble, please try again soon.",
+        });
+    }
+};
+
+/**
+ * @desc    Fetch public profile with analytics totals and top songs in one round-trip
+ * @route   GET /api/users/:username/profile
+ * @access  PUBLIC
+ */
+
+export const fetchPublicProfile = async (req: ExpressRequest, res: Response) => {
+    const { username } = req.params;
+
+    try {
+        const user = await User.findOne({ username }).select("_id username createdAt").lean();
+
+        if (!user) {
+            return res.status(404).json({
+                success: false,
+                error: "Resource not found",
+                message: "User not found.",
+            });
+        }
+
+        const summary = await fetchAnalyticsSummaryForUser(user._id, { includeArtists: false });
+
+        return res.status(200).json({
+            success: true,
+            user: {
+                _id: user._id,
+                username: user.username,
+                createdAt: user.createdAt,
+            },
+            totals: summary.totals,
+            songs: {
+                mostRequested: summary.mostRequestedSongs,
+                mostPlayed: summary.mostPlayedSongs,
+                mostUpvoted: summary.mostUpvotedSongs,
+            },
+        });
+    } catch (err) {
+        req.log.error({ err }, "There was an error attempting to fetch a user's public profile");
+        return res.status(500).json({
+            success: false,
+            error: "Internal Server Error",
             message: "We're having trouble, please try again soon.",
         });
     }

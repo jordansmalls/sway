@@ -34,6 +34,7 @@ type JoinRoomResponse = {
     | "roomDescription"
     | "roomCode"
     | "allowExplicit"
+    | "liveGuests"
     | "createdAt"
   >
 }
@@ -73,6 +74,9 @@ export type ActiveRoomSummary = Pick<
   Room,
   "_id" | "roomName" | "roomDescription" | "roomCode" | "roomCreator" | "active" | "allowExplicit" | "scheduledAt" | "createdAt" | "updatedAt"
 > & {
+  liveGuests: number
+  uniqueGuests: number
+  peakConcurrentGuests: number
   requestsReceived: number
   requestsPlayed: number
   requestsWaiting: number

@@ -1,5 +1,6 @@
 import { SwayLogo } from '@/components/sway-logo';
 import React, { useState } from 'react';
+import { Users } from 'lucide-react';
 import { useDemoSession } from '@/components/demo/demo-context';
 import { AnimatedThemeToggler } from '@/registry/magicui/animated-theme-toggler';
 import { useParams } from 'react-router-dom';
@@ -21,11 +22,13 @@ const Room: React.FC = () => {
   const roomData = roomQuery.data?.roomDetails;
   const roomId = roomData?._id ?? '';
 
-  useRoomRealtime(roomId, roomCode, { onRoomEnded: () => setRoomEnded(true) });
+  useRoomRealtime(roomId, roomCode, { role: 'guest', onRoomEnded: () => setRoomEnded(true) });
 
   if (roomEnded || roomData?.active === false) return <RoomEnded roomCode={roomCode} roomName={roomData?.roomName} djUsername={roomData?.djUsername} />;
   if (roomQuery.isLoading) return <p className="p-8 text-center text-sm text-muted-foreground">Loading room…</p>;
   if (roomQuery.isError || !roomData) return <p className="p-8 text-center text-sm text-destructive">Room could not be loaded.</p>;
+
+  const liveGuests = roomData.liveGuests ?? 0;
 
   return (
     <div className="min-h-dvh bg-gradient-to-b from-primary/[0.055] via-background to-background dark:bg-background dark:bg-none">
@@ -45,6 +48,18 @@ const Room: React.FC = () => {
             <div className="mx-auto mb-4 inline-flex items-center gap-2 rounded-full border bg-background/70 px-3 py-1.5 shadow-xs backdrop-blur">
               <span className="size-2 rounded-full bg-emerald-500 shadow-[0_0_0_3px] shadow-emerald-500/15" />
               <span className="text-xs font-medium text-muted-foreground">{demo ? 'Demo Room' : 'Live Room'}</span>
+              {liveGuests > 0 ? (
+                <>
+                  <span aria-hidden="true" className="text-xs text-muted-foreground/50">·</span>
+                  <span
+                    className="inline-flex items-center gap-1 text-xs font-medium tabular-nums text-foreground/85"
+                    aria-label={`${liveGuests} ${liveGuests === 1 ? 'person' : 'people'} in this room`}
+                  >
+                    <Users className="size-3 text-muted-foreground" />
+                    {liveGuests.toLocaleString()} here
+                  </span>
+                </>
+              ) : null}
             </div>
             <h1 className="text-balance text-3xl font-bold tracking-tighter sm:text-5xl">{roomData.roomName}</h1>
             {roomData.roomDescription && <p className="mx-auto mt-2 max-w-xl text-pretty text-sm leading-6 text-muted-foreground sm:mt-3 sm:text-base">{roomData.roomDescription}</p>}

@@ -2,14 +2,40 @@ import type { QueryClient } from "@tanstack/react-query"
 import type { RequestStatus, SongRequest } from "./types"
 
 export type RequestsResponse = { success: true; requests: SongRequest[] }
-export type RequestAction = "vote" | "playing" | "played" | "delete"
+export type RequestAction = "vote" | "playing" | "played" | "delete" | "undo-playing"
+export type RequestScope = "active" | "all"
+export type UpsertRequestOptions = { authoritative?: boolean }
 
 export const requestKeys = {
   all: ["requests"] as const,
-  byRoom: (roomId: string) => ["requests", "room", roomId] as const,
+  byRoom: (roomId: string, scope?: RequestScope) =>
+    scope === "active"
+      ? (["requests", "room", roomId, "active"] as const)
+      : (["requests", "room", roomId] as const),
   detail: (requestId: string) => ["requests", "detail", requestId] as const,
   filter: (roomId: string, status?: RequestStatus) =>
     ["requests", "room", roomId, "filter", status ?? "all"] as const,
+}
+
+const isActiveStatus = (status: RequestStatus) => status === "pending" || status === "playing"
+
+function isRoomRequestsQueryKey(key: readonly unknown[]): boolean {
+  return (
+    key[0] === "requests" &&
+    key[1] === "room" &&
+    typeof key[2] === "string" &&
+    (key.length === 3 || (key.length === 4 && (key[3] === "active" || key[3] === "all")))
+  )
+}
+
+function isActiveScopeKey(key: readonly unknown[]): boolean {
+  return key.length === 4 && key[3] === "active"
+}
+
+function isStaleRequestUpdate(existing: SongRequest, incoming: SongRequest): boolean {
+  const existingTime = Date.parse(existing.updatedAt)
+  const incomingTime = Date.parse(incoming.updatedAt)
+  return Number.isFinite(existingTime) && Number.isFinite(incomingTime) && incomingTime < existingTime
 }
 
 export function getSongRequestRoomId(request: SongRequest) {
@@ -22,20 +48,70 @@ export function sortRequestsForQueue(requests: SongRequest[]) {
   )
 }
 
-export function upsertRequestInRoomCache(queryClient: QueryClient, request: SongRequest) {
-  queryClient.setQueryData<RequestsResponse>(requestKeys.byRoom(getSongRequestRoomId(request)), (current) => ({
-    success: true,
-    requests: sortRequestsForQueue([
-      ...(current?.requests ?? []).filter((item) => item._id !== request._id),
-      { ...request, hasVoted: request.hasVoted ?? current?.requests.find((item) => item._id === request._id)?.hasVoted },
-    ]),
-  }))
+export function upsertRequestInRoomCache(
+  queryClient: QueryClient,
+  request: SongRequest,
+  options?: UpsertRequestOptions
+) {
+  const roomId = getSongRequestRoomId(request)
+  const allKey = requestKeys.byRoom(roomId)
+  const activeKey = requestKeys.byRoom(roomId, "active")
+  const allData = queryClient.getQueryData<RequestsResponse>(allKey)
+  const activeData = queryClient.getQueryData<RequestsResponse>(activeKey)
+
+  const existingInAll = allData?.requests.find((item) => item._id === request._id)
+  const existingInActive = activeData?.requests.find((item) => item._id === request._id)
+
+  if (!options?.authoritative) {
+    if (existingInAll && isStaleRequestUpdate(existingInAll, request)) return
+    if (existingInActive && isStaleRequestUpdate(existingInActive, request)) return
+  }
+
+  const preservedHasVoted = request.hasVoted ?? existingInAll?.hasVoted ?? existingInActive?.hasVoted
+  const merged: SongRequest = { ...request, hasVoted: preservedHasVoted }
+
+  if (allData !== undefined || (activeData === undefined && !queryClient.getQueryState(activeKey))) {
+    queryClient.setQueryData<RequestsResponse>(allKey, (current) => ({
+      success: true,
+      requests: sortRequestsForQueue([
+        ...(current?.requests ?? []).filter((item) => item._id !== request._id),
+        merged,
+      ]),
+    }))
+  }
+
+  if (activeData !== undefined) {
+    queryClient.setQueryData<RequestsResponse>(activeKey, (current) => {
+      if (!current) return current
+      const withoutTarget = current.requests.filter((item) => item._id !== request._id)
+      if (!isActiveStatus(merged.status)) {
+        return withoutTarget.length === current.requests.length
+          ? current
+          : { ...current, requests: withoutTarget }
+      }
+      return {
+        ...current,
+        requests: sortRequestsForQueue([...withoutTarget, merged]),
+      }
+    })
+  }
 }
 
 export function removeRequestFromRoomCache(queryClient: QueryClient, roomId: string, requestId: string) {
-  queryClient.setQueryData<RequestsResponse>(requestKeys.byRoom(roomId), (current) => current && ({
-    ...current, requests: current.requests.filter((item) => item._id !== requestId),
-  }))
+  for (const key of [requestKeys.byRoom(roomId), requestKeys.byRoom(roomId, "active")] as const) {
+    queryClient.setQueryData<RequestsResponse>(key, (current) => current && ({
+      ...current, requests: current.requests.filter((item) => item._id !== requestId),
+    }))
+  }
+}
+
+export function removeRequestFromCaches(queryClient: QueryClient, requestId: string) {
+  for (const [key] of queryClient.getQueriesData<RequestsResponse>({ queryKey: ["requests", "room"] })) {
+    if (!isRoomRequestsQueryKey(key)) continue
+    queryClient.setQueryData<RequestsResponse>(key, (current) => current && ({
+      ...current, requests: current.requests.filter((item) => item._id !== requestId),
+    }))
+  }
 }
 
 // Save only the rows touched by this action, so a failed action cannot undo
@@ -44,22 +120,45 @@ export function optimisticallyUpdateRequest(queryClient: QueryClient, requestId:
   const now = new Date().toISOString()
   const rollbacks: (() => void)[] = []
   for (const [key, data] of queryClient.getQueriesData<RequestsResponse>({ queryKey: ["requests", "room"] })) {
-    if (key.length !== 3 || !data?.requests.some((item) => item._id === requestId)) continue
+    if (!isRoomRequestsQueryKey(key) || !data?.requests.some((item) => item._id === requestId)) continue
+    const target = data.requests.find((item) => item._id === requestId)
     // A replay creates or promotes a different row; keep history until the server responds.
-    if (action === "playing" && data.requests.find((item) => item._id === requestId)?.status === "played") continue
+    if (action === "playing" && target?.status === "played") continue
+    if (action === "undo-playing" && target?.status !== "playing") continue
+    const activeOnly = isActiveScopeKey(key)
     const before = data.requests
-    const next = before.flatMap((item): SongRequest[] => {
-      if (item._id === requestId) {
-        if (action === "delete") return []
-        if (action === "vote") return [item.hasVoted ? item : { ...item, votes: item.votes + 1, hasVoted: true }]
-        if (action === "playing") return [{ ...item, status: "playing", playedAt: now, completedAt: null }]
-        return [{ ...item, status: "played", playedAt: item.playedAt ?? now, completedAt: now }]
-      }
-      if (action === "playing" && item.status === "playing") {
-        return [{ ...item, status: "played", completedAt: now }]
-      }
-      return [item]
-    })
+    const rawNext = action === "undo-playing"
+      ? before.flatMap((item): SongRequest[] => {
+          if (item._id === requestId) {
+            return target?.replayOf
+              ? []
+              : [{ ...item, status: "pending", playedAt: null, completedAt: null }]
+          }
+          if (target?.playedAt && item.status === "played" && item.completedAt === target.playedAt) {
+            const trackRequeued = before.some((other) =>
+              other._id !== requestId && other._id !== item._id
+              && other.track.spotifyTrackId === item.track.spotifyTrackId
+              && (other.status === "pending" || other.status === "playing")
+            )
+            if (!trackRequeued) {
+              return [{ ...item, status: "playing", completedAt: null }]
+            }
+          }
+          return [item]
+        })
+      : before.flatMap((item): SongRequest[] => {
+          if (item._id === requestId) {
+            if (action === "delete") return []
+            if (action === "vote") return [item.hasVoted ? item : { ...item, votes: item.votes + 1, hasVoted: true }]
+            if (action === "playing") return [{ ...item, status: "playing", playedAt: now, completedAt: null }]
+            return [{ ...item, status: "played", playedAt: item.playedAt ?? now, completedAt: now }]
+          }
+          if (action === "playing" && item.status === "playing") {
+            return [{ ...item, status: "played", completedAt: now }]
+          }
+          return [item]
+        })
+    const next = activeOnly ? rawNext.filter((item) => isActiveStatus(item.status)) : rawNext
     queryClient.setQueryData(key, { ...data, requests: sortRequestsForQueue(next) })
     const changed = before.filter((item) => next.find((row) => row._id === item._id) !== item)
     rollbacks.push(() => queryClient.setQueryData<RequestsResponse>(key, (current) => {

@@ -49,6 +49,16 @@ const roomSchema = Schema.create(
             type: Boolean,
             default: true,
         },
+        uniqueGuests: {
+            type: Number,
+            default: 0,
+            min: 0,
+        },
+        peakConcurrentGuests: {
+            type: Number,
+            default: 0,
+            min: 0,
+        },
     },
     {
         timestamps: true,

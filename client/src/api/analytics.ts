@@ -76,6 +76,7 @@ export type AnalyticsSong = {
   albumArtUrl: string
   spotifyLink: string
   spotifyURI: string
+  explicit?: boolean
   requestCount: number
   playCount: number
   totalVotes: number
@@ -87,6 +88,15 @@ export type AnalyticsTotals = {
   roomsHosted: number
   requestsReceived: number
   requestsPlayed: number
+}
+
+export type AnalyticsSummaryResponse = {
+  success: true
+  totals: AnalyticsTotals
+  mostPlayedArtists: AnalyticsArtist[]
+  mostRequestedSongs: AnalyticsSong[]
+  mostPlayedSongs: AnalyticsSong[]
+  mostUpvotedSongs: AnalyticsSong[]
 }
 
 export type RequestActivityRange = "7d" | "30d" | "90d" | "6m" | "1y" | "all"
@@ -102,6 +112,37 @@ type RequestActivityResponse = {
   range: RequestActivityRange
   interval: "day" | "week" | "month"
   data: RequestActivityPoint[]
+}
+
+export type AttendanceSummary = {
+  totalUniqueGuests: number
+  averageGuestsPerRoom: number
+  highestPeakConcurrent: number
+  engagementRate: number
+  requestsPerGuest: number
+  trackedRooms: number
+}
+
+export type RoomAttendancePoint = {
+  _id: string
+  roomName: string
+  roomCode: string
+  active: boolean
+  createdAt: string
+  liveGuests: number
+  uniqueGuests: number
+  peakConcurrentGuests: number
+  requestsReceived: number
+  requestsPlayed: number
+  totalVotes: number
+  engagedGuests: number
+  requestsPerGuest: number
+}
+
+export type AttendanceAnalyticsResponse = {
+  success: true
+  summary: AttendanceSummary
+  rooms: RoomAttendancePoint[]
 }
 
 export type GlobalTrack = {
@@ -148,6 +189,7 @@ export const analyticsKeys = {
   globalRooms: () => [...analyticsKeys.global(), "rooms"] as const,
   globalTotals: () => [...analyticsKeys.global(), "totals"] as const,
   byUser: (userId: string) => [...analyticsKeys.all, userId] as const,
+  summary: (userId: string) => [...analyticsKeys.byUser(userId), "summary"] as const,
   totalRoomsHosted: (userId: string) =>
     [...analyticsKeys.byUser(userId), "total-rooms-hosted"] as const,
   totalRequestsReceived: (userId: string) =>
@@ -157,6 +199,8 @@ export const analyticsKeys = {
   totals: (userId: string) => [...analyticsKeys.byUser(userId), "totals"] as const,
   requestActivity: (userId: string, range: RequestActivityRange) =>
     [...analyticsKeys.byUser(userId), "request-activity", range] as const,
+  attendance: (userId: string) =>
+    [...analyticsKeys.byUser(userId), "attendance"] as const,
   mostPlayedArtists: (userId: string) =>
     [...analyticsKeys.byUser(userId), "most-played-artists"] as const,
   mostRequestedSongs: (userId: string) =>
@@ -220,6 +264,15 @@ export async function getGlobalTotals(): Promise<GlobalTotals> {
   }
 }
 
+export async function getAnalyticsSummary(
+  userId: string
+): Promise<AnalyticsSummaryResponse> {
+  const { data } = await apiClient.get<AnalyticsSummaryResponse>(
+    analyticsPath(userId, "summary")
+  )
+  return data
+}
+
 export async function getTotalRoomsHosted(userId: string) {
   const { data } = await apiClient.get<TotalRoomsHostedResponse>(
     analyticsPath(userId, "total-rooms-hosted")
@@ -268,6 +321,13 @@ export async function getRequestActivity(
   return data
 }
 
+export async function getAttendanceAnalytics(userId: string) {
+  const { data } = await apiClient.get<AttendanceAnalyticsResponse>(
+    analyticsPath(userId, "attendance")
+  )
+  return data
+}
+
 export async function getMostPlayedArtists(userId: string) {
   const { data } = await apiClient.get<MostPlayedArtistsResponse>(
     analyticsPath(userId, "most-played-artists")
@@ -301,6 +361,14 @@ export async function getRecommendedTracks(userId: string) {
     analyticsPath(userId, "recommended-tracks")
   )
   return data
+}
+
+export function useAnalyticsSummaryQuery(userId: string) {
+  return useQuery({
+    queryKey: analyticsKeys.summary(userId),
+    queryFn: () => getAnalyticsSummary(userId),
+    enabled: userId.length > 0,
+  })
 }
 
 export function useTotalRoomsHostedQuery(userId: string) {
@@ -384,6 +452,14 @@ export function useRequestActivityQuery(
   return useQuery({
     queryKey: analyticsKeys.requestActivity(userId, range),
     queryFn: () => getRequestActivity(userId, range),
+    enabled: userId.length > 0,
+  })
+}
+
+export function useAttendanceAnalyticsQuery(userId: string) {
+  return useQuery({
+    queryKey: analyticsKeys.attendance(userId),
+    queryFn: () => getAttendanceAnalytics(userId),
     enabled: userId.length > 0,
   })
 }

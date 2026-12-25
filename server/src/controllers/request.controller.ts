@@ -1,8 +1,8 @@
 import type { NextFunction, Request as ExpressRequest, Response } from "express";
-import type { Types } from "mongoose";
+import mongoose, { type Types } from "mongoose";
 import Vote from "../models/vote.model.js";
 import { castVote, checkQueueCapacity, withQueueAdmission } from "../services/guest-votes.js";
-import { ownedRequestFilter, transitionRequestStatus } from "../services/request-transitions.js";
+import { ownedRequestFilter, transitionRequestStatus, undoRequestPlaying as undoPlaying } from "../services/request-transitions.js";
 import Room from "../models/room.model.js";
 import Request from "../models/request.model.js";
 import { resolveRequestTrack } from "../services/request-track.js";
@@ -248,7 +248,13 @@ const markRequestStatus = (to: "playing" | "played") => async (req: ExpressReque
         res.locals.roomId = String(result.request.roomId);
         for (const previous of result.demoted) emitToRoom(previous.roomId, "request:played", previous);
         if (result.changed) emitToRoom(result.request.roomId, `request:${to}`, result.request);
-        return res.status(200).json({ success: true, message: `Request marked as ${to}.`, request: result.request });
+        return res.status(200).json({
+            success: true,
+            changed: result.changed,
+            message: `Request marked as ${to}.`,
+            request: result.request,
+            demoted: result.demoted,
+        });
     } catch (err) {
         next(err);
     }
@@ -256,6 +262,36 @@ const markRequestStatus = (to: "playing" | "played") => async (req: ExpressReque
 
 export const markRequestPlaying = markRequestStatus("playing");
 export const markRequestPlayed = markRequestStatus("played");
+
+/**
+ * @desc    Undo Mark Song Request as Playing
+ * @route   PUT /api/requests/:requestId/undo-playing
+ * @access  PRIVATE
+ */
+export const undoRequestPlaying = async (req: ExpressRequest<{ requestId: string }>, res: Response, next: NextFunction) => {
+    try {
+        const result = await undoPlaying(req.params.requestId, req.user!.id);
+        res.locals.roomId = String(result.roomId);
+        if (result.deleted && result.removedRequestId) {
+            emitToRoom(result.roomId, "request:deleted", {
+                roomId: String(result.roomId),
+                requestId: result.removedRequestId,
+            });
+        } else if (result.changed && result.request) emitToRoom(result.roomId, "request:updated", result.request);
+        if (result.restored) emitToRoom(result.roomId, "request:playing", result.restored);
+        return res.status(200).json({
+            success: true,
+            changed: result.changed,
+            deleted: result.deleted,
+            message: result.deleted ? "Playback undone and replay removed." : "Playback undone.",
+            request: result.request,
+            ...(result.removedRequestId ? { removedRequestId: result.removedRequestId } : {}),
+            restored: result.restored,
+        });
+    } catch (err) {
+        next(err);
+    }
+};
 
 /**
  * @desc    Remove a Song Request
@@ -275,7 +311,7 @@ export const deleteRequest = async (req: ExpressRequest<{ requestId: string }>, 
         res.locals.roomId = String(roomId);
 
         // Emit socket event for deletion
-        emitToRoom(roomId, "request:deleted", { requestId });
+        emitToRoom(roomId, "request:deleted", { roomId: String(roomId), requestId });
 
         return res.status(200).json({
             success: true,
@@ -293,9 +329,21 @@ export const deleteRequest = async (req: ExpressRequest<{ requestId: string }>, 
  */
 export const fetchRoomRequests = async (req: ExpressRequest<{ roomId: string }>, res: Response) => {
     const { roomId } = req.params;
+    const { scope } = req.query;
+
+    if (!mongoose.Types.ObjectId.isValid(roomId)) {
+        return res.status(404).json({
+            success: false,
+            error: "Resource not found",
+            message: "Room not found.",
+        });
+    }
 
     try {
-        const requests = await listRoomRequests({ roomId }, req.cookies.sway_guest);
+        const filter: RoomRequestsFilter = scope === "active"
+            ? { roomId, status: { $in: ["pending", "playing"] } }
+            : { roomId };
+        const requests = await listRoomRequests(filter, req.cookies.sway_guest);
         if (!requests) {
             return res.status(404).json({
                 success: false,
@@ -320,8 +368,16 @@ export const fetchRoomRequests = async (req: ExpressRequest<{ roomId: string }>,
  * @route   GET /api/requests/:requestId
  * @access  PUBLIC
  */
-export const fetchRequestDetails = async (req: ExpressRequest, res: Response) => {
+export const fetchRequestDetails = async (req: ExpressRequest<{ requestId: string }>, res: Response) => {
     const { requestId } = req.params;
+
+    if (!mongoose.Types.ObjectId.isValid(requestId)) {
+        return res.status(404).json({
+            success: false,
+            error: "Resource not found",
+            message: "Request not found",
+        });
+    }
 
     try {
         const request = await Request.findById(requestId);
@@ -366,6 +422,14 @@ export const filterRequests = async (req: ExpressRequest<{ roomId: string }>, re
             });
         }
 
+        if (!mongoose.Types.ObjectId.isValid(roomId)) {
+            return res.status(404).json({
+                success: false,
+                error: "Resource not found",
+                message: "Room not found.",
+            });
+        }
+
         const requests = await listRoomRequests(isRequestStatus(status) ? { roomId, status } : { roomId }, req.cookies.sway_guest);
         if (!requests) {
             return res.status(404).json({
@@ -387,6 +451,10 @@ export const filterRequests = async (req: ExpressRequest<{ roomId: string }>, re
 };
 
 type RequestStatus = "pending" | "playing" | "played" | "rejected";
+type RoomRequestsFilter = {
+    roomId: string;
+    status?: RequestStatus | { $in: RequestStatus[] };
+};
 
 const validStatuses: readonly unknown[] = ["pending", "playing", "played", "rejected"] satisfies RequestStatus[];
 const isRequestStatus = (value: unknown): value is RequestStatus => validStatuses.includes(value);
@@ -396,7 +464,7 @@ const isRequestStatus = (value: unknown): value is RequestStatus => validStatuse
  * Guests poll this, so the three reads run in parallel (one database round trip of latency instead of three),
  * the room check skips the stored QR image, and rows come back as plain objects instead of Mongoose documents.
  */
-async function listRoomRequests(filter: { roomId: string; status?: RequestStatus }, guestId: string) {
+async function listRoomRequests(filter: RoomRequestsFilter, guestId: string) {
     const [room, requests, votes] = await Promise.all([
         Room.exists({ _id: filter.roomId }),
         Request.find(filter).sort({ votes: -1, createdAt: 1, _id: 1 }).lean(),
