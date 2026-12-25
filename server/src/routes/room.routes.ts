@@ -7,6 +7,7 @@ import {
     joinRoom,
     endRoom,
     deleteRoom,
+    fetchRoomRecap,
     fetchRoomDetails,
     fetchRoomRequests,
     fetchRoomPlayedRequests,
@@ -65,6 +66,13 @@ router.put("/:roomId", protect, djLimiter, updateRoom);
  * @access  PRIVATE
  */
 router.delete("/:roomId", protect, djLimiter, deleteRoom);
+
+/**
+ * @desc    Fetch Room Recap
+ * @route   GET /api/rooms/:roomCode/recap
+ * @access  PUBLIC
+ */
+router.get("/:roomCode/recap", fetchRoomRecap);
 
 /**
  * @desc    Fetch Room Details

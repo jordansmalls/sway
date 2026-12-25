@@ -6,6 +6,8 @@ import { DemoSession, type DemoDocument } from "./demo.model";
 import { demoRecommendations, demoRequest, seedDemo } from "./demo.seed";
 import { demoDisplayQr } from "./demo.display";
 import { DemoSpotifyError, getDemoSpotifyTrack, searchDemoSpotify, sendDemoSpotifyError } from "./demo.spotify";
+import type { RoomRecapAiInsight } from "../models/room-recap.model";
+import { computeRecapStats, formatRoomRecapResponse, pickThemeVariant } from "../services/room-recap.service";
 
 export const DEMO_LIFETIME_MS = 30 * 60_000;
 export const hashDemoToken = (token: string) => createHash("sha256").update(token).digest("hex");
@@ -102,10 +104,53 @@ demoRouter.use("/api", async (req, res) => {
     if (req.method === "GET") {
         if (path === "/users/me") return ok({ user });
         if (path === "/rooms/recent") return ok({ latestRooms: [room] });
+        const recapMatch = path.match(/^\/rooms\/([^/]+)\/recap$/);
+        if (recapMatch) {
+            if (!ownRoom(recapMatch[1])) return notFound();
+            if (room.active) return fail(res, 409, "This demo room is still live. End the room to view its recap.");
+            const stats = computeRecapStats(room, requests, []);
+            if (stats.uniqueParticipants === 0) {
+                stats.uniqueParticipants = Math.max(4, requests.length);
+            }
+            const leadTrack = stats.topSongs[0];
+            const secondTrack = stats.topSongs[1];
+            const thirdTrack = stats.topSongs[2];
+            const connectionTracks = [leadTrack?.title, secondTrack?.title, thirdTrack?.title]
+                .filter((title): title is string => Boolean(title))
+                .slice(0, 3);
+            const aiInsight: RoomRecapAiInsight = {
+                vibeTitle: "Neon Pulse & Velvet Grooves",
+                topGenre: "Club Pop & House",
+                headline: leadTrack
+                    ? `The room rallied early around ${leadTrack.title} and kept the dancefloor locked in from opener to close.`
+                    : "The crowd kept the room moving with nonstop groove-heavy requests all night.",
+                connection: {
+                    tracks: connectionTracks.length >= 2
+                        ? connectionTracks
+                        : ["DtMF", "The Color Violet", "Free Your Mind"],
+                    insight: leadTrack && secondTrack
+                        ? `Pairing ${leadTrack.artist} with ${secondTrack.artist} bridged glossy vocal hooks and late-night club bounce without losing momentum.`
+                        : "Four-on-the-floor disco warmth met slick nocturnal synths, weaving every request into one cohesive dancefloor arc.",
+                },
+                crowdNote: "The crowd voted early and often, pushing sing-along favorites straight to the top whenever the energy climbed.",
+            };
+            const recap = formatRoomRecapResponse(
+                room,
+                {
+                    themeVariant: pickThemeVariant(room.roomCode),
+                    stats,
+                    aiStatus: "ready",
+                    aiInsight,
+                    generatedAt: room.endedAt ?? new Date().toISOString(),
+                },
+                user.username,
+            );
+            return ok({ recap });
+        }
         const roomMatch = path.match(/^\/rooms\/([^/]+)(\/fetch\/(requests|spotify\/played))?$/);
         if (roomMatch) {
             if (!ownRoom(roomMatch[1])) return notFound();
-            if (!roomMatch[2]) return ok({ roomDetails: { ...room, roomQr: await demoDisplayQr() } });
+            if (!roomMatch[2]) return ok({ roomDetails: { ...room, djUsername: user.username, roomQr: await demoDisplayQr() } });
             const played = roomMatch[3] === "spotify/played";
             const rows = played
                 ? requests.filter((r) => r.status === "played").sort((a, b) => Date.parse(a.playedAt ?? "") - Date.parse(b.playedAt ?? ""))
@@ -146,7 +191,20 @@ demoRouter.use("/api", async (req, res) => {
     if (req.method === "PUT" && path === "/rooms/end") {
         if (!dj()) return fail(res, 403, "Only the DJ can end the demo room.");
         if (!ownRoom(body.roomId)) return notFound();
-        room.active = false; user.hasActiveRoom = false;
+        const now = new Date().toISOString();
+        room.active = false;
+        room.endedAt = now;
+        room.updatedAt = now;
+        user.hasActiveRoom = false;
+        for (const r of requests) {
+            if (r.status === "playing") {
+                r.status = "played";
+                r.completedAt = now;
+                r.playedAt ??= now;
+                r.updatedAt = now;
+                delete (r as Record<string, unknown>).demotedRequestId;
+            }
+        }
         if (await save(session, res)) return ok({ message: "Demo room ended." });
         return;
     }

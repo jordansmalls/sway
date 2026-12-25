@@ -1,0 +1,192 @@
+.recap-root {
+  --recap-display: -0.035em;
+  --recap-display-tight: -0.04em;
+  --recap-heading: -0.03em;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.recap-display {
+  letter-spacing: var(--recap-display, -0.035em);
+}
+
+.recap-display-tight {
+  letter-spacing: var(--recap-display-tight, -0.04em);
+}
+
+.recap-heading {
+  letter-spacing: var(--recap-heading, -0.03em);
+}
+
+:where(.recap-root) span {
+  letter-spacing: -0.025em;
+}
+
+.recap-brand-url {
+  letter-spacing: 0.015em;
+}
+
+.recap-age-numeral {
+  font-family: "DM Sans Variable", "DM Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+.recap-vertical-display {
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+  letter-spacing: -0.06em;
+  line-height: 0.88;
+}
+
+.recap-story-surface {
+  touch-action: pan-y;
+  transition: background-color 260ms ease, color 260ms ease;
+}
+
+.recap-scroll-hidden {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.recap-scroll-hidden::-webkit-scrollbar {
+  display: none;
+}
+
+/* Force SwayLogo PNG contrast to match the recap card surface, regardless of global dark mode */
+.recap-logo-on-light svg image[href*="sway-logo-black"] {
+  display: block !important;
+}
+
+.recap-logo-on-light svg image[href*="sway-logo-white"] {
+  display: none !important;
+}
+
+.recap-logo-on-dark svg image[href*="sway-logo-black"] {
+  display: none !important;
+}
+
+.recap-logo-on-dark svg image[href*="sway-logo-white"] {
+  display: block !important;
+}
+
+@keyframes recap-bg-fade {
+  0% {
+    opacity: 0;
+    transform: scale(1.03);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes recap-slide-enter {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.985);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes recap-item-pop {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 18px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes recap-emblem-pop {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 16px, 0) scale(0.9);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes recap-eq-bar {
+  0%, 100% {
+    transform: scaleY(0.32);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+.recap-bg-enter {
+  animation: recap-bg-fade 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.recap-slide-enter {
+  animation: recap-slide-enter 380ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.recap-stagger-1 {
+  animation: recap-item-pop 420ms cubic-bezier(0.16, 1, 0.3, 1) 50ms both;
+}
+
+.recap-stagger-2 {
+  animation: recap-item-pop 420ms cubic-bezier(0.16, 1, 0.3, 1) 120ms both;
+}
+
+.recap-stagger-3 {
+  animation: recap-item-pop 420ms cubic-bezier(0.16, 1, 0.3, 1) 190ms both;
+}
+
+.recap-stagger-4 {
+  animation: recap-item-pop 420ms cubic-bezier(0.16, 1, 0.3, 1) 260ms both;
+}
+
+.recap-emblem-pop {
+  animation: recap-emblem-pop 480ms cubic-bezier(0.16, 1, 0.3, 1) 110ms both;
+}
+
+.recap-eq-bar {
+  transform-origin: bottom;
+  animation: recap-eq-bar 950ms ease-in-out infinite;
+}
+
+.recap-eq-bar-1 {
+  animation-delay: 0ms;
+}
+
+.recap-eq-bar-2 {
+  animation-delay: 160ms;
+}
+
+.recap-eq-bar-3 {
+  animation-delay: 320ms;
+}
+
+.recap-eq-bar-4 {
+  animation-delay: 480ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .recap-story-surface {
+    transition: none !important;
+  }
+
+  .recap-bg-enter,
+  .recap-slide-enter,
+  .recap-stagger-1,
+  .recap-stagger-2,
+  .recap-stagger-3,
+  .recap-stagger-4,
+  .recap-emblem-pop,
+  .recap-eq-bar {
+    animation: none !important;
+  }
+}

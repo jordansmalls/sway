@@ -34,6 +34,15 @@ const trackSchema = new Schema(
             type: Boolean,
             required: false,
         },
+        durationMs: {
+            type: Number,
+            required: false,
+            min: 0,
+        },
+        releaseYear: {
+            type: Number,
+            required: false,
+        },
     },
     { _id: false },
 );

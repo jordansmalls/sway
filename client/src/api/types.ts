@@ -25,6 +25,8 @@ export type Room = {
   active: boolean
   allowExplicit: boolean
   scheduledAt?: string | null
+  endedAt?: string | null
+  djUsername?: string | null
   createdAt: string
   updatedAt: string
 }
@@ -39,6 +41,7 @@ export type RequestTrack = {
   spotifyLink: string
   spotifyURI: string
   explicit?: boolean
+  durationMs?: number
 }
 
 export type CreateRequestTrack = RequestTrack & {
@@ -110,4 +113,100 @@ export type RequestsExportItem = {
   playedAt: string
   requestedAt: string
   requestedBy?: string
+}
+
+export type RecapThemeVariant = "yellow" | "periwinkle" | "vermilion" | "lime"
+export type RecapAiStatus = "pending" | "ready" | "failed" | "disabled"
+
+export type RecapTrackSummary = {
+  spotifyTrackId: string
+  title: string
+  artist: string
+  albumArtUrl?: string
+  spotifyLink: string
+  votes: number
+  playCount: number
+  requestCount: number
+  played: boolean
+  durationMs?: number
+  playedAt?: string | null
+}
+
+export type RecapArtistSummary = {
+  artist: string
+  playCount: number
+  requestCount: number
+  totalVotes: number
+  albumArtUrl?: string
+}
+
+export type RecapPeakMoment = {
+  windowStart: string
+  windowEnd: string
+  activityCount: number
+  topTrackTitle?: string
+  topTrackArtist?: string
+}
+
+export type RecapListeningAge = {
+  age: number
+  averageReleaseYear: number | null
+  comment: string
+}
+
+export type RecapSoundStatusBadge =
+  | "heart-lock"
+  | "orbit"
+  | "spark"
+  | "vinyl"
+  | "waves"
+
+export type RecapGroupSoundStatus = {
+  title: string
+  description: string
+  badge: RecapSoundStatusBadge
+}
+
+export type RoomRecapStats = {
+  totalRequests: number
+  totalPlayed: number
+  totalVotes: number
+  uniqueParticipants: number
+  durationMinutes: number | null
+  minutesOfMusicPlayed: number | null
+  topSongs: RecapTrackSummary[]
+  topArtists: RecapArtistSummary[]
+  mostWantedTrack: RecapTrackSummary | null
+  openerTrack: RecapTrackSummary | null
+  closerTrack: RecapTrackSummary | null
+  peakMoment: RecapPeakMoment | null
+  listeningAge?: RecapListeningAge | null
+  soundStatus?: RecapGroupSoundStatus | null
+}
+
+export type RoomRecapAiInsight = {
+  vibeTitle: string
+  topGenre: string
+  headline: string
+  connection: {
+    tracks: string[]
+    insight: string
+  }
+  crowdNote: string
+}
+
+export type RoomRecap = {
+  roomId: string
+  roomCode: string
+  roomName: string
+  roomDescription: string
+  djUsername: string | null
+  roomCreatorId: string
+  startedAt: string | null
+  endedAt: string | null
+  themeVariant: RecapThemeVariant
+  stats: RoomRecapStats
+  aiStatus: RecapAiStatus
+  aiInsight: RoomRecapAiInsight | null
+  generatedAt: string
 }

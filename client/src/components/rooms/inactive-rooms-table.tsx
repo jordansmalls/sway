@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Check, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Circle, Clock3, MoreHorizontal, Search, SquarePen, Trash2 } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 
 import { getApiErrorMessage } from '@/api/client';
@@ -32,6 +33,7 @@ const RoomStatusCell = ({ status }: { status: RoomStatus }) => {
 };
 
 const InactiveRoomsTable = () => {
+  const navigate = useNavigate();
   const user = useCurrentUser();
   const { data, isLoading, isError, refetch } = useInactiveRoomsQuery(user?._id ?? '');
   const { data: activeData, isLoading: isLoadingActive, isError: isActiveError, refetch: refetchActive } = useActiveRoomSummaryQuery({ enabled: Boolean(user?._id) });
@@ -130,6 +132,16 @@ const InactiveRoomsTable = () => {
                   </td>
                   <td className="px-5 py-4 text-right">
                     <div className="flex items-center justify-end gap-2">
+                      {!room.active && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="h-7 px-2 text-xs"
+                          onClick={() => navigate(`/room/${room.roomCode}/recap`, { state: { isDj: true } })}
+                        >
+                          Recap
+                        </Button>
+                      )}
                       <TracklistExportDropdown roomId={room._id} roomName={room.roomName} variant="outline" triggerClassName="h-7 px-2 text-xs" />
                       <Button variant="outline" size="sm" className="h-7 px-2 text-xs" onClick={() => handleExportRequests(room.roomCode, room.roomName)} disabled={exportingId === room.roomCode}>
                         {exportingId === room.roomCode ? '...' : 'Export Requests'}

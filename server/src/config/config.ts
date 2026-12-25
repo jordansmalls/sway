@@ -25,6 +25,8 @@ interface AppConfig {
     cookie_domain: string | undefined;
     resend_api_key: string | undefined;
     email_from: string;
+    openai_api_key: string | undefined;
+    openai_model: string;
 }
 
 const config: AppConfig = {
@@ -39,6 +41,8 @@ const config: AppConfig = {
     cookie_domain: process.env.COOKIE_DOMAIN || (isProduction ? ".sway.onl" : undefined),
     resend_api_key: process.env.RESEND_API_KEY,
     email_from: process.env.RESEND_FROM_EMAIL || "Sway <no-reply@sway.onl>",
+    openai_api_key: process.env.OPENAI_API_KEY?.trim() || undefined,
+    openai_model: process.env.OPENAI_MODEL?.trim() || "gpt-5-mini",
 };
 
 export function validateRuntimeConfig() {

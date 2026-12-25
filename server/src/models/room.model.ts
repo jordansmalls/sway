@@ -37,6 +37,10 @@ const roomSchema = Schema.create(
             type: Boolean,
             default: true,
         },
+        endedAt: {
+            type: Date,
+            default: null,
+        },
         scheduledAt: {
             type: Date,
             default: null,

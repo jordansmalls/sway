@@ -87,7 +87,7 @@ const EndRoomDialog: React.FC<EndRoomDialogProps> = ({
 
       toast.success('The party is now over!', {
         description:
-          demo ? 'Your demo room is closed. View its tracklist or reset the demo to keep exploring.' : 'Your room is closed to new requests. You can review the songs in its tracklist.',
+          demo ? 'Your demo room is closed. Check out the room recap or reset the demo to keep exploring.' : 'Your room is closed to new requests. Check out the room recap or review the tracklist.',
       });
 
       // Close the dialog

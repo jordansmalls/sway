@@ -26,6 +26,8 @@ const lazyAppLayout = lazyNamed(() => import("@/components/sidebar/app-layout"),
 const lazyRoom = lazyDefault(() => import("../pages/rooms/Room"))
 const lazyRoomAdmin = lazyDefault(() => import("../pages/rooms/RoomAdmin"))
 const lazyRoomDisplay = lazyDefault(() => import("../pages/rooms/RoomDisplay"))
+const lazyRoomEnded = lazyDefault(() => import("../pages/rooms/RoomEnded"))
+const lazyRoomRecap = lazyDefault(() => import("../pages/rooms/RoomRecap"))
 const lazyTracklist = lazyDefault(() => import("../pages/rooms/Tracklist"))
 
 export const router = createBrowserRouter(
@@ -48,6 +50,8 @@ export const router = createBrowserRouter(
         <Route path="/demo/guest" element={null} />
         <Route path="/demo/room/:roomCode" lazy={lazyRoom} />
         <Route path="/demo/room/:roomCode/display" lazy={lazyRoomDisplay} />
+        <Route path="/demo/room/:roomCode/ended" lazy={lazyRoomEnded} />
+        <Route path="/demo/room/:roomCode/recap" lazy={lazyRoomRecap} />
         <Route path="/demo/:roomCode/tracklist" lazy={lazyTracklist} />
         <Route lazy={lazyAppLayout}>
           <Route path="/demo/room/admin/:roomCode" lazy={lazyRoomAdmin} />
@@ -56,9 +60,11 @@ export const router = createBrowserRouter(
 
       <Route path="/room/:roomCode" lazy={lazyRoom} />
       <Route path="/room/:roomCode/display" lazy={lazyRoomDisplay} />
+      <Route path="/room/:roomCode/ended" lazy={lazyRoomEnded} />
+      <Route path="/room/:roomCode/recap" lazy={lazyRoomRecap} />
       <Route path="/join-room" lazy={lazyDefault(() => import("../pages/rooms/JoinRoom"))} />
 
-      <Route path="/room-ended" lazy={lazyDefault(() => import("../pages/rooms/RoomEnded"))} />
+      <Route path="/room-ended" lazy={lazyRoomEnded} />
       <Route path="/:roomCode/tracklist" lazy={lazyTracklist} />
       <Route path="/:username" lazy={lazyDefault(() => import("../pages/Profile"))} />
 

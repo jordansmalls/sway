@@ -23,7 +23,7 @@ const Room: React.FC = () => {
 
   useRoomRealtime(roomId, roomCode, { onRoomEnded: () => setRoomEnded(true) });
 
-  if (roomEnded || roomData?.active === false) return <RoomEnded roomCode={roomCode} roomName={roomData?.roomName} />;
+  if (roomEnded || roomData?.active === false) return <RoomEnded roomCode={roomCode} roomName={roomData?.roomName} djUsername={roomData?.djUsername} />;
   if (roomQuery.isLoading) return <p className="p-8 text-center text-sm text-muted-foreground">Loading room…</p>;
   if (roomQuery.isError || !roomData) return <p className="p-8 text-center text-sm text-destructive">Room could not be loaded.</p>;
 

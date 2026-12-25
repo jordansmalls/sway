@@ -8,10 +8,11 @@ export type SpotifyCatalogTrack = {
     albumImage?: string; uri: string; album?: string; popularity?: number; previewUrl?: string | null;
     // Always set by normalize(); optional only so the demo snapshot tracks still type-check.
     explicit?: boolean;
+    releaseYear?: number;
 };
 type SpotifyRawTrack = {
     id: string; name: string; artists: { name: string }[]; duration_ms: number;
-    album: { name: string; images: { url: string }[] }; popularity?: number; preview_url?: string | null; explicit?: boolean;
+    album: { name: string; images: { url: string }[]; release_date?: string }; popularity?: number; preview_url?: string | null; explicit?: boolean;
 };
 
 export class SpotifyError extends Error {
@@ -40,14 +41,25 @@ function cached<T>(key: string, load: () => Promise<T>): Promise<T> {
     return cacheValue(key, load());
 }
 
+function parseReleaseYear(value?: string): number | undefined {
+    if (typeof value !== "string") return undefined;
+    const match = value.trim().match(/^(\d{4})/);
+    if (!match) return undefined;
+    const year = Number(match[1]);
+    const maxYear = new Date().getFullYear() + 1;
+    return year >= 1900 && year <= maxYear ? year : undefined;
+}
+
 export function normalize(track: SpotifyRawTrack): SpotifyCatalogTrack {
     if (!track || typeof track.name !== "string" || !Array.isArray(track.artists) || !Array.isArray(track.album?.images)) {
         throw new SpotifyError(503, "Spotify is temporarily unavailable. Please try again shortly.");
     }
+    const releaseYear = parseReleaseYear(track.album.release_date);
     return { id: track.id, name: track.name, artist: track.artists.map((a) => a.name).join(", "),
         album: track.album.name, albumImage: track.album.images[0]?.url, duration_ms: track.duration_ms,
         uri: `spotify:track:${track.id}`, popularity: track.popularity ?? 0, previewUrl: track.preview_url ?? null,
-        explicit: Boolean(track.explicit) };
+        explicit: Boolean(track.explicit),
+        ...(releaseYear === undefined ? {} : { releaseYear }) };
 }
 
 async function spotifyGet<T>(path: string, params?: Record<string, string | number>, beforeUpstream?: () => void): Promise<T> {

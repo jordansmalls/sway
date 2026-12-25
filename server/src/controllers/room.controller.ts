@@ -1,5 +1,7 @@
 import Vote from "../models/vote.model";
 import Room from "../models/room.model";
+import User from "../models/user.model";
+import RoomRecap from "../models/room-recap.model";
 import { getUniqueRoomCode } from "../utils/generate.room.code";
 import mongoose, { isObjectIdOrHexString } from "mongoose";
 import { emitRoomEnded, emitRoomUpdated } from "./request.controller";
@@ -7,6 +9,11 @@ import Request from "../models/request.model";
 import { createSpotifyLink, createSpotifyUriLink } from "../utils/formatters/format.spotify";
 import { generateRoomQr } from "../utils/room.qr";
 import { withQueueAdmission } from "../services/guest-votes";
+import {
+    ensureRoomRecap,
+    formatRoomRecapResponse,
+    triggerRoomRecapGeneration,
+} from "../services/room-recap.service";
 import type { NextFunction, Request as ExpressRequest, Response } from "express";
 
 /**
@@ -350,10 +357,13 @@ export const endRoom = async (req: ExpressRequest, res: Response, next: NextFunc
             throw Object.assign(new Error("Room ID is invalid."), { status: 400, expose: true });
         }
 
+        const now = new Date();
+
         // One conditional write: only the owner can end it, and only once.
         const ended = await Room.findOneAndUpdate(
             { _id: roomId, roomCreator: userId, active: true },
-            { active: false },
+            { active: false, endedAt: now },
+            { returnDocument: "after" },
         );
 
         if (!ended) {
@@ -368,7 +378,21 @@ export const endRoom = async (req: ExpressRequest, res: Response, next: NextFunc
             throw Object.assign(new Error("Room has already ended."), { status: 409, expose: true });
         }
 
+        // Finalize any track currently marked as playing when the room closes.
+        await Request.updateMany(
+            { roomId: ended._id, status: "playing", playedAt: null },
+            { $set: { status: "played", completedAt: now, playedAt: now }, $unset: { demotedRequestId: "" } },
+        );
+        await Request.updateMany(
+            { roomId: ended._id, status: "playing" },
+            { $set: { status: "played", completedAt: now }, $unset: { demotedRequestId: "" } },
+        );
+
         emitRoomEnded(roomId);
+
+        void triggerRoomRecapGeneration(ended._id).catch((err) => {
+            req.log.warn({ err, roomId: String(ended._id) }, "Background room recap generation failed");
+        });
 
         return res.status(200).json({
             success: true,
@@ -440,6 +464,7 @@ export const deleteRoom = async (req: ExpressRequest<{ roomId: string }>, res: R
         // delete the requests that were created in the room
         await Request.deleteMany({ roomId: room._id });
         await Vote.deleteMany({ roomId: room._id });
+        await RoomRecap.deleteOne({ roomId: room._id });
 
         // return success response
         return res.status(200).json({
@@ -477,16 +502,19 @@ export const fetchRoomDetails = async (req: ExpressRequest<{ roomCode: string }>
                 message: "Room not found!",
             });
         } else {
+            const dj = await User.findById(room.roomCreator).select("username").lean();
             const roomDetails = {
                 _id: room._id,
                 roomName: room.roomName,
                 roomDescription: room.roomDescription,
                 roomCode: room.roomCode,
                 roomCreator: room.roomCreator,
+                djUsername: dj?.username ?? null,
                 // Stored images may still encode an old localhost URL.
                 roomQr: await generateRoomQr(room.roomCode),
                 createdAt: room.createdAt,
                 updatedAt: room.updatedAt,
+                endedAt: room.endedAt ?? null,
                 active: room.active,
                 allowExplicit: room.allowExplicit,
             };
@@ -503,6 +531,68 @@ export const fetchRoomDetails = async (req: ExpressRequest<{ roomCode: string }>
             success: false,
             error: "Internal Server Error",
             message: "We're having trouble, please try again.",
+        });
+    }
+};
+
+/**
+ * @desc    Fetch Room Recap
+ * @route   GET /api/rooms/:roomCode/recap
+ * @access  PUBLIC
+ */
+export const fetchRoomRecap = async (req: ExpressRequest<{ roomCode: string }>, res: Response) => {
+    const roomCode = req.params.roomCode?.trim().toUpperCase();
+
+    if (!roomCode) {
+        return res.status(400).json({
+            success: false,
+            error: "Invalid Credentials: room code missing",
+            message: "Room code is required.",
+        });
+    }
+
+    try {
+        const room = await Room.findOne({ roomCode }).lean();
+
+        if (!room) {
+            return res.status(404).json({
+                success: false,
+                error: "Resource not found",
+                message: "Room not found.",
+            });
+        }
+
+        if (room.active) {
+            return res.status(409).json({
+                success: false,
+                error: "Conflict: room still active",
+                message: "This room is still live. The recap will be available once the room ends.",
+            });
+        }
+
+        const [recap, dj] = await Promise.all([
+            ensureRoomRecap(room._id),
+            User.findById(room.roomCreator).select("username").lean(),
+        ]);
+
+        if (!recap) {
+            return res.status(404).json({
+                success: false,
+                error: "Resource not found",
+                message: "Room not found.",
+            });
+        }
+
+        return res.status(200).json({
+            success: true,
+            recap: formatRoomRecapResponse(room, recap, dj?.username ?? null),
+        });
+    } catch (err) {
+        req.log.error({ err }, "There was an error fetching a room's recap");
+        return res.status(500).json({
+            success: false,
+            error: "Internal Server Error",
+            message: "We're having trouble loading this room's recap, please try again soon.",
         });
     }
 };

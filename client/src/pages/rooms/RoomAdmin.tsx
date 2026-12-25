@@ -1,3 +1,4 @@
+import { useRef } from 'react';
 import { useRoomDetailsQuery } from '../../api';
 import { useCurrentUserQuery } from '../../api/users';
 import { useParams, Navigate, useNavigate } from 'react-router-dom';
@@ -42,18 +43,28 @@ const RoomAdmin = () => {
 
   const room = roomData?.roomDetails;
   const user = userData?.user;
+  const redirectedToEndedRef = useRef(false);
+
+  const navigateToEnded = () => {
+    if (redirectedToEndedRef.current) return;
+    redirectedToEndedRef.current = true;
+    navigate(roomExperiencePath(`/room/${roomCode}/ended`), {
+      state: {
+        isDj: true,
+        roomName: room?.roomName,
+        djUsername: user?.username ?? null,
+      },
+    });
+  };
 
   // The whole admin page shares one live subscription (the request list included).
   useRoomRealtime(room?._id ?? '', roomCode, {
     onRequestCreated: (request) => {
       toast.success('You Have a New Request!', { description: `${request.track.title} by ${request.track.artist}` });
     },
-    onRequestPlaying: (request) => {
-      toast.success('Now Playing:', { description: `${request.track.title} by ${request.track.artist}` });
-    },
     onRoomEnded: () => {
-      toast.info("Party's over.", { description: 'This room is now over, feel free to check out the tracklist.' });
-      navigate(demo ? `/demo/${roomCode}/tracklist` : '/dashboard');
+      toast.info("Party's over.", { description: 'This room is now over — check out the room recap or tracklist.' });
+      navigateToEnded();
     },
   });
 
@@ -131,8 +142,8 @@ const RoomAdmin = () => {
               variant="destructive"
               roomId={roomData.roomDetails._id}
               loadingText="Please wait"
-              redirectAfterEnd={demo ? `/demo/${roomCode}/tracklist` : undefined}
-              description={demo ? 'This ends your demo room and opens its tracklist. You can reset the demo at any time while your session is active.' : undefined}
+              onRoomEnded={navigateToEnded}
+              description={demo ? 'This ends your demo room and takes you to the room recap. You can reset the demo at any time while your session is active.' : undefined}
             />
             <RequestDialogAdmin
               roomId={room._id}

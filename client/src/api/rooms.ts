@@ -9,6 +9,7 @@ import type {
   RequestStatus,
   RequestTrack,
   Room,
+  RoomRecap,
 } from "@/api/types"
 import { userKeys } from "@/api/users"
 
@@ -53,6 +54,11 @@ type RoomRequestsResponse = {
   success: true
   message?: string
   data: QueueRequest[]
+}
+
+type RoomRecapResponse = {
+  success: true
+  recap: RoomRecap
 }
 
 type LatestRoomsResponse = {
@@ -119,6 +125,8 @@ export const roomKeys = {
     [...roomKeys.all, roomCode, "requests"] as const,
   playedSpotify: (roomCode: string) =>
     [...roomKeys.all, roomCode, "spotify", "played"] as const,
+  recap: (roomCode: string) =>
+    [...roomKeys.all, roomCode, "recap"] as const,
 }
 
 export async function createRoom(input: CreateRoomInput) {
@@ -189,6 +197,13 @@ export async function getRoomRequests(roomCode: string) {
 export async function getPlayedSpotifyRequests(roomCode: string) {
   const { data } = await apiClient.get<RoomRequestsResponse>(
     `/api/rooms/${encodeURIComponent(roomCode)}/fetch/spotify/played`
+  )
+  return data
+}
+
+export async function getRoomRecap(roomCode: string) {
+  const { data } = await apiClient.get<RoomRecapResponse>(
+    `/api/rooms/${encodeURIComponent(roomCode)}/recap`
   )
   return data
 }
@@ -304,5 +319,19 @@ export function usePlayedSpotifyRequestsQuery(
     queryKey: roomKeys.playedSpotify(roomCode),
     queryFn: () => getPlayedSpotifyRequests(roomCode),
     enabled: (options?.enabled ?? true) && roomCode.length > 0,
+  })
+}
+
+export function useRoomRecapQuery(
+  roomCode: string,
+  options?: { enabled?: boolean }
+) {
+  return useQuery({
+    queryKey: roomKeys.recap(roomCode),
+    queryFn: () => getRoomRecap(roomCode),
+    enabled: (options?.enabled ?? true) && roomCode.length > 0,
+    retry: false,
+    refetchInterval: (query) =>
+      query.state.data?.recap.aiStatus === "pending" ? 2500 : false,
   })
 }
