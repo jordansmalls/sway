@@ -6,11 +6,18 @@ const posthogKey = (
   import.meta.env.VITE_POSTHOG_PROJECT_TOKEN ||
   ""
 ).trim()
-const posthogHost = (
-  import.meta.env.VITE_POSTHOG_HOST || "https://us.i.posthog.com"
-)
+const configuredHost = (import.meta.env.VITE_POSTHOG_HOST || "")
   .trim()
   .replace(/\/$/, "")
+const isDefaultUsHost =
+  !configuredHost || configuredHost === "https://us.i.posthog.com"
+const posthogHost =
+  import.meta.env.PROD && isDefaultUsHost
+    ? "/_relay"
+    : configuredHost || "https://us.i.posthog.com"
+const posthogUiHost = configuredHost.includes("eu.i.posthog.com")
+  ? "https://eu.posthog.com"
+  : "https://us.posthog.com"
 
 let initialized = false
 let lastIdentifiedUserId: string | null = null
@@ -19,6 +26,7 @@ export function initPostHog() {
   if (initialized || !posthogKey || typeof window === "undefined") return
   posthog.init(posthogKey, {
     api_host: posthogHost,
+    ui_host: posthogUiHost,
     person_profiles: "identified_only",
     capture_pageview: "history_change",
     capture_pageleave: true,
