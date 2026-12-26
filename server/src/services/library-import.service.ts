@@ -29,21 +29,45 @@ const PAIR_KEY_UPDATE_BATCH_SIZE = 500;
 
 const VALID_IMPORT_SOURCES = new Set<LibraryImportSource>([
     "serato",
+    "rekordbox",
+    "virtualdj",
     "csv",
     "m3u",
     "mixed",
     "tracklist",
-    "rekordbox",
 ]);
 
 const VALID_CRATE_SOURCES = new Set<CrateSource>([
     "serato_crate",
     "serato_library",
+    "rekordbox_playlist",
+    "rekordbox_library",
+    "rekordbox_xml",
+    "virtualdj_crate",
+    "virtualdj_library",
     "csv",
     "m3u",
     "tracklist",
-    "rekordbox_xml",
 ]);
+
+const FULL_LIBRARY_CRATE_SOURCES = new Set<CrateSource>([
+    "serato_library",
+    "rekordbox_library",
+    "virtualdj_library",
+]);
+
+function isFullLibraryCrateSource(source: CrateSource): boolean {
+    return FULL_LIBRARY_CRATE_SOURCES.has(source);
+}
+
+function resolveConnectionSourceType(source: CrateSource): ConnectionSourceType {
+    if (source === "tracklist") return "tracklist";
+    if (source === "rekordbox_playlist" || source === "rekordbox_xml") {
+        return "rekordbox_playlist";
+    }
+    if (source === "virtualdj_crate") return "virtualdj_crate";
+    return "serato_crate";
+}
 
 export class LibraryValidationError extends Error {
     public readonly statusCode = 400;
@@ -650,7 +674,7 @@ function generateCrateConnectionPairs(
     crateObjectId: Types.ObjectId,
     accumulator: Map<string, ConnectionAccumulator>,
 ): void {
-    if (crate.source === "serato_library") return;
+    if (isFullLibraryCrateSource(crate.source)) return;
 
     // Deduplicate tracks by fingerprint preserving first appearance order.
     const uniqueTracks: NormalizedTrack[] = [];
@@ -708,8 +732,7 @@ function generateCrateConnectionPairs(
         }
     }
 
-    const sourceType: ConnectionSourceType =
-        crate.source === "tracklist" ? "tracklist" : "serato_crate";
+    const sourceType: ConnectionSourceType = resolveConnectionSourceType(crate.source);
     const crateIdStr = crateObjectId.toString();
 
     for (const [pairKey, pair] of cratePairs) {
@@ -1290,7 +1313,7 @@ export async function computePersonalLibraryTrends(
             for (const crateId of doc.crateIds) {
                 const info = crateLookup.get(crateId.toString());
                 if (!info) continue;
-                if (info.source === "serato_library") {
+                if (isFullLibraryCrateSource(info.source)) {
                     libraryNames.push(info.name);
                 } else {
                     curatedNames.push(info.name);
@@ -1668,7 +1691,7 @@ export async function matchTracksAgainstLibrary(
 
             const crateInfo = crateLookup.get(row.crateId.toString());
             if (crateInfo) {
-                if (crateInfo.source === "serato_library") {
+                if (isFullLibraryCrateSource(crateInfo.source)) {
                     libraryCrateNames.add(crateInfo.name);
                 } else {
                     curatedCrateNames.add(crateInfo.name);

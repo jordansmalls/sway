@@ -5,19 +5,24 @@ import { apiClient } from "@/api/client"
 
 export type LibraryImportSource =
   | "serato"
+  | "rekordbox"
+  | "virtualdj"
   | "csv"
   | "m3u"
   | "mixed"
   | "tracklist"
-  | "rekordbox"
 
 export type CrateSource =
   | "serato_crate"
   | "serato_library"
+  | "rekordbox_playlist"
+  | "rekordbox_library"
+  | "rekordbox_xml"
+  | "virtualdj_crate"
+  | "virtualdj_library"
   | "csv"
   | "m3u"
   | "tracklist"
-  | "rekordbox_xml"
 
 export interface ImportedTrackInput {
   title: string

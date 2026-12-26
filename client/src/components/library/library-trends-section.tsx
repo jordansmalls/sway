@@ -177,7 +177,7 @@ function CompactHeaderBar({ onOpenImport }: { onOpenImport?: () => void }) {
         </div>
         <div>
           <h2 className="text-sm font-semibold tracking-tight">
-            Serato Crate &amp; Library Trends
+            DJ Crate &amp; Library Trends
           </h2>
           <p className="text-xs text-muted-foreground">
             Your BPM sweet spot, harmonic profile, and curated DJ track links.
@@ -231,11 +231,34 @@ function LibraryEmptyState({
         </div>
 
         <h3 className="max-w-lg text-base font-semibold tracking-tight sm:text-lg">
-          Import your Serato crates to unlock personal trends
+          Import your DJ crates to unlock personal trends
         </h3>
         <p className="mt-2 max-w-xl text-sm leading-relaxed text-muted-foreground">
-          Upload Serato <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs">.crate</code> files or your{" "}
-          <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs">database V2</code> (metadata only — zero audio uploaded) to map your BPM sweet spot, Camelot keys, top genres, signature bridge tracks, and DJ-curated track connections — fueling personal insights and Sway&apos;s upcoming DJ-driven recommendation engine.
+          Upload your crates and library metadata from{" "}
+          <span className="font-medium text-foreground">Serato</span> (
+          <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs">
+            .crate
+          </code>{" "}
+          /{" "}
+          <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs">
+            database V2
+          </code>
+          ), <span className="font-medium text-foreground">Rekordbox</span> (
+          <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs">
+            rekordbox.xml
+          </code>
+          ), or{" "}
+          <span className="font-medium text-foreground">VirtualDJ</span> (
+          <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs">
+            database.xml
+          </code>{" "}
+          /{" "}
+          <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs">
+            .vdjfolder
+          </code>
+          ) — metadata only, zero audio uploaded — to map your BPM sweet spot,
+          Camelot keys, top genres, signature bridge tracks, and DJ-curated
+          track connections.
         </p>
 
         <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
@@ -742,7 +765,7 @@ export function LibraryTrendsSection({
                 </BarChart>
               </ChartContainer>
             ) : (
-              <ChartEmptyState message="No BPM tags detected yet. Analyze tracks in Serato and re-import to unlock your tempo profile." />
+              <ChartEmptyState message="No BPM tags detected yet. Analyze tracks in Serato, Rekordbox, or VirtualDJ and re-import to unlock your tempo profile." />
             )}
           </CardContent>
         </Card>

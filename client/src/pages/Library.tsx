@@ -33,8 +33,9 @@ import {
   type LibraryCrateSummary,
   type LibraryImportSource,
 } from "@/api/library"
+import { LibraryImportDialog } from "@/components/library/library-import-dialog"
 import { LibraryTrendsSection } from "@/components/library/library-trends-section"
-import { SeratoImportDialog } from "@/components/library/serato-import-dialog"
+import type { DjPlatform } from "@/lib/dj-library-parser"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -78,19 +79,67 @@ import { cn } from "@/lib/utils"
 const CRATE_SOURCE_LABELS: Record<CrateSource, string> = {
   serato_crate: "Serato Crate",
   serato_library: "Serato Library",
+  rekordbox_playlist: "Rekordbox Playlist",
+  rekordbox_library: "Rekordbox Collection",
+  rekordbox_xml: "Rekordbox XML",
+  virtualdj_crate: "VirtualDJ Crate",
+  virtualdj_library: "VirtualDJ Library",
   csv: "CSV",
   m3u: "M3U",
   tracklist: "Tracklist",
-  rekordbox_xml: "Rekordbox XML",
 }
 
 const IMPORT_SOURCE_LABELS: Record<LibraryImportSource, string> = {
   serato: "Serato",
+  rekordbox: "Rekordbox",
+  virtualdj: "VirtualDJ",
   csv: "CSV",
   m3u: "M3U",
   mixed: "Mixed",
   tracklist: "Tracklist",
-  rekordbox: "Rekordbox",
+}
+
+type CrateSourceFilter = "all" | DjPlatform | "other"
+
+function getCratePlatformGroup(source: CrateSource): DjPlatform | "other" {
+  if (source === "serato_crate" || source === "serato_library") return "serato"
+  if (
+    source === "rekordbox_playlist" ||
+    source === "rekordbox_library" ||
+    source === "rekordbox_xml"
+  ) {
+    return "rekordbox"
+  }
+  if (source === "virtualdj_crate" || source === "virtualdj_library") {
+    return "virtualdj"
+  }
+  return "other"
+}
+
+function getSourceBadgeClasses(source: CrateSource | LibraryImportSource): string {
+  if (
+    source === "serato" ||
+    source === "serato_crate" ||
+    source === "serato_library"
+  ) {
+    return "border-sky-500/25 bg-sky-500/10 text-sky-700 dark:border-sky-400/30 dark:bg-sky-400/15 dark:text-sky-300"
+  }
+  if (
+    source === "rekordbox" ||
+    source === "rekordbox_playlist" ||
+    source === "rekordbox_library" ||
+    source === "rekordbox_xml"
+  ) {
+    return "border-indigo-500/25 bg-indigo-500/10 text-indigo-700 dark:border-indigo-400/30 dark:bg-indigo-400/15 dark:text-indigo-300"
+  }
+  if (
+    source === "virtualdj" ||
+    source === "virtualdj_crate" ||
+    source === "virtualdj_library"
+  ) {
+    return "border-emerald-500/25 bg-emerald-500/10 text-emerald-700 dark:border-emerald-400/30 dark:bg-emerald-400/15 dark:text-emerald-300"
+  }
+  return ""
 }
 
 function formatNumber(value: number | null | undefined) {
@@ -180,7 +229,10 @@ function CrateCard({
           <div className="truncate font-medium" title={crate.name}>
             {crate.name}
           </div>
-          <Badge variant="outline" className="font-normal">
+          <Badge
+            variant="outline"
+            className={cn("font-normal", getSourceBadgeClasses(crate.source))}
+          >
             {CRATE_SOURCE_LABELS[crate.source]}
           </Badge>
         </div>
@@ -258,14 +310,21 @@ function CrateCard({
 
 export default function Library() {
   const [importDialogOpen, setImportDialogOpen] = useState(false)
+  const [importPlatform, setImportPlatform] = useState<DjPlatform>("serato")
   const [clearDialogOpen, setClearDialogOpen] = useState(false)
   const [crateSearch, setCrateSearch] = useState("")
+  const [sourceFilter, setSourceFilter] = useState<CrateSourceFilter>("all")
   const [deleteTarget, setDeleteTarget] = useState<LibraryCrateSummary | null>(
     null
   )
   const [selectedCrateId, setSelectedCrateId] = useState<string | null>(null)
   const [detailPage, setDetailPage] = useState(1)
   const [detailSearch, setDetailSearch] = useState("")
+
+  const openImportDialog = (platform?: DjPlatform) => {
+    if (platform) setImportPlatform(platform)
+    setImportDialogOpen(true)
+  }
 
   const debouncedCrateSearch = useDebouncedValue(crateSearch, 300)
   const debouncedDetailSearch = useDebouncedValue(detailSearch, 300)
@@ -286,6 +345,15 @@ export default function Library() {
   const uniqueTracks = trends?.overview.uniqueTracks ?? 0
   const lastImportedLabel = formatDateTime(trends?.overview.lastImportedAt)
   const crates = cratesQuery.data?.crates ?? []
+  const platformGroupsPresent = new Set(
+    crates.map((crate) => getCratePlatformGroup(crate.source))
+  )
+  const filteredCrates =
+    sourceFilter === "all"
+      ? crates
+      : crates.filter(
+          (crate) => getCratePlatformGroup(crate.source) === sourceFilter
+        )
   const recentImports = trends?.recentImports ?? []
   const showCratesExplorer =
     totalCrates > 0 || cratesQuery.isLoading || crates.length > 0
@@ -376,10 +444,10 @@ export default function Library() {
           <Button
             type="button"
             size="sm"
-            onClick={() => setImportDialogOpen(true)}
+            onClick={() => openImportDialog()}
           >
             <Upload />
-            Import Serato Crates
+            Import Crates
           </Button>
         </div>
       </header>
@@ -406,17 +474,54 @@ export default function Library() {
                   Your crates. Your sound. Your graph.
                 </h1>
                 <p className="mt-2 max-w-2xl text-sm leading-relaxed text-muted-foreground">
-                  Imported Serato crates and{" "}
-                  <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs">
-                    database V2
-                  </code>{" "}
-                  metadata fuel your personal DJ trends, live{" "}
+                  Import crates and library metadata from{" "}
+                  <span className="font-medium text-foreground">Serato</span>,{" "}
+                  <span className="font-medium text-foreground">Rekordbox</span>
+                  , or{" "}
+                  <span className="font-medium text-foreground">VirtualDJ</span>{" "}
+                  to fuel your personal DJ trends, live{" "}
                   <span className="font-medium text-foreground">
                     In Crate · BPM · Key
                   </span>{" "}
-                  badges inside your DJ rooms, and Sway&apos;s upcoming
-                  DJ-curated recommendation graph.
+                  badges inside your DJ rooms, and Sway&apos;s DJ-curated
+                  recommendation graph.
                 </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => openImportDialog("serato")}
+                  className={cn(
+                    "inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium transition-opacity hover:opacity-80",
+                    getSourceBadgeClasses("serato")
+                  )}
+                >
+                  <span className="size-1.5 rounded-full bg-sky-500" />
+                  Serato DJ
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openImportDialog("rekordbox")}
+                  className={cn(
+                    "inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium transition-opacity hover:opacity-80",
+                    getSourceBadgeClasses("rekordbox")
+                  )}
+                >
+                  <span className="size-1.5 rounded-full bg-indigo-500" />
+                  Rekordbox
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openImportDialog("virtualdj")}
+                  className={cn(
+                    "inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium transition-opacity hover:opacity-80",
+                    getSourceBadgeClasses("virtualdj")
+                  )}
+                >
+                  <span className="size-1.5 rounded-full bg-emerald-500" />
+                  VirtualDJ
+                </button>
               </div>
 
               <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-muted-foreground">
@@ -438,10 +543,10 @@ export default function Library() {
             <div className="flex shrink-0 flex-col items-start gap-2 lg:items-end">
               <Button
                 type="button"
-                onClick={() => setImportDialogOpen(true)}
+                onClick={() => openImportDialog()}
               >
                 <Upload />
-                Import Serato Crates
+                Import Crates
               </Button>
               {totalCrates > 0 ? (
                 <span className="text-xs text-muted-foreground">
@@ -450,8 +555,9 @@ export default function Library() {
                 </span>
               ) : (
                 <span className="text-xs text-muted-foreground">
-                  Start with your <code className="font-mono">.crate</code> files
-                  or Serato library.
+                  Works with <code className="font-mono">.crate</code>,{" "}
+                  <code className="font-mono">rekordbox.xml</code>, and{" "}
+                  <code className="font-mono">.vdjfolder</code>.
                 </span>
               )}
             </div>
@@ -462,7 +568,7 @@ export default function Library() {
           trends={trends}
           isLoading={trendsQuery.isLoading}
           isError={trendsQuery.isError}
-          onOpenImport={() => setImportDialogOpen(true)}
+          onOpenImport={() => openImportDialog()}
         />
 
         {showCratesExplorer ? (
@@ -487,6 +593,38 @@ export default function Library() {
                   />
                 </div>
               </div>
+              {platformGroupsPresent.size > 1 ? (
+                <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                  {(
+                    [
+                      { id: "all", label: "All Sources" },
+                      { id: "serato", label: "Serato" },
+                      { id: "rekordbox", label: "Rekordbox" },
+                      { id: "virtualdj", label: "VirtualDJ" },
+                      { id: "other", label: "CSV / M3U" },
+                    ] as const
+                  )
+                    .filter(
+                      (option) =>
+                        option.id === "all" ||
+                        platformGroupsPresent.has(option.id)
+                    )
+                    .map((option) => (
+                      <Button
+                        key={option.id}
+                        type="button"
+                        size="sm"
+                        variant={
+                          sourceFilter === option.id ? "secondary" : "ghost"
+                        }
+                        className="h-7 px-2.5 text-xs"
+                        onClick={() => setSourceFilter(option.id)}
+                      >
+                        {option.label}
+                      </Button>
+                    ))}
+                </div>
+              ) : null}
             </CardHeader>
             <CardContent>
               {cratesQuery.isError ? (
@@ -503,27 +641,27 @@ export default function Library() {
                     />
                   ))}
                 </div>
-              ) : crates.length === 0 ? (
+              ) : filteredCrates.length === 0 ? (
                 <div className="flex min-h-40 flex-col items-center justify-center gap-2 rounded-lg border border-dashed p-6 text-center">
                   <FolderKanban className="size-6 text-muted-foreground" />
-                  <p className="text-sm font-medium">No crates match that search</p>
+                  <p className="text-sm font-medium">No crates match that filter</p>
                   <p className="max-w-sm text-xs text-muted-foreground">
-                    Try a different name, or import your Serato crates to get
-                    started.
+                    Try a different name or source filter, or import crates from
+                    Serato, Rekordbox, or VirtualDJ.
                   </p>
                   <Button
                     type="button"
                     variant="outline"
                     size="sm"
-                    onClick={() => setImportDialogOpen(true)}
+                    onClick={() => openImportDialog()}
                   >
                     <Upload className="size-3.5" />
-                    Import Serato Crates
+                    Import Crates
                   </Button>
                 </div>
               ) : (
                 <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-                  {crates.map((crate) => (
+                  {filteredCrates.map((crate) => (
                     <CrateCard
                       key={crate._id}
                       crate={crate}
@@ -545,8 +683,8 @@ export default function Library() {
                 Recent Imports
               </CardTitle>
               <CardDescription>
-                A quick history of the Serato and crate files you&apos;ve synced
-                into Sway.
+                A quick history of the DJ libraries and crate files you&apos;ve
+                synced into Sway.
               </CardDescription>
             </CardHeader>
             <CardContent>
@@ -577,7 +715,13 @@ export default function Library() {
                       </div>
 
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <Badge variant="outline" className="font-normal">
+                        <Badge
+                          variant="outline"
+                          className={cn(
+                            "font-normal",
+                            getSourceBadgeClasses(record.source)
+                          )}
+                        >
                           {IMPORT_SOURCE_LABELS[record.source]}
                         </Badge>
                         <Badge variant="secondary" className="font-normal">
@@ -622,7 +766,13 @@ export default function Library() {
 
           {detailCrate ? (
             <div className="flex flex-wrap items-center gap-1.5">
-              <Badge variant="outline" className="font-normal">
+              <Badge
+                variant="outline"
+                className={cn(
+                  "font-normal",
+                  getSourceBadgeClasses(detailCrate.source)
+                )}
+              >
                 {CRATE_SOURCE_LABELS[detailCrate.source]}
               </Badge>
               <Badge variant="secondary" className="gap-1 font-normal">
@@ -791,7 +941,8 @@ export default function Library() {
             <AlertDialogTitle>Delete {deleteTarget?.name}?</AlertDialogTitle>
             <AlertDialogDescription>
               This permanently removes the crate from your Sway library. Your
-              Serato files stay untouched, and you can re-import anytime.
+              local DJ library files stay untouched, and you can re-import
+              anytime.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -822,8 +973,8 @@ export default function Library() {
             <AlertDialogTitle>Clear your entire library?</AlertDialogTitle>
             <AlertDialogDescription>
               This permanently removes all imported crates, track metadata, and
-              crate connections. Your Serato files stay untouched, and you can
-              re-import anytime.
+              crate connections. Your local DJ library files stay untouched, and
+              you can re-import anytime.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -843,9 +994,10 @@ export default function Library() {
         </AlertDialogContent>
       </AlertDialog>
 
-      <SeratoImportDialog
+      <LibraryImportDialog
         open={importDialogOpen}
         onOpenChange={setImportDialogOpen}
+        initialPlatform={importPlatform}
       />
     </>
   )

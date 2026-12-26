@@ -21,8 +21,8 @@ import {
 } from "@/api/analytics"
 import { useLibraryTrendsQuery } from "@/api/library"
 import { TracklistExportDropdown } from "@/components/dropdowns/tracklist-export-dropdown"
+import { LibraryImportDialog } from "@/components/library/library-import-dialog"
 import { LibraryTrendsSection } from "@/components/library/library-trends-section"
-import { SeratoImportDialog } from "@/components/library/serato-import-dialog"
 import { Button } from "@/components/ui/button"
 import {
   Card,
@@ -471,7 +471,7 @@ export default function Insights() {
               onClick={() => setImportDialogOpen(true)}
             >
               <Upload className="size-3.5" />
-              Import Serato Crates
+              Import Crates
             </Button>
           ) : null}
         </header>
@@ -969,7 +969,7 @@ export default function Insights() {
             </>
           )}
         </div>
-        <SeratoImportDialog
+        <LibraryImportDialog
           open={importDialogOpen}
           onOpenChange={setImportDialogOpen}
         />

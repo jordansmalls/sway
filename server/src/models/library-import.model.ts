@@ -2,11 +2,12 @@ import mongoose, { Schema } from "mongoose";
 
 export type LibraryImportSource =
     | "serato"
+    | "rekordbox"
+    | "virtualdj"
     | "csv"
     | "m3u"
     | "mixed"
-    | "tracklist"
-    | "rekordbox";
+    | "tracklist";
 
 export type LibraryImportStatus = "scanning" | "completed" | "failed";
 
@@ -84,7 +85,7 @@ const libraryImportSchema = new Schema(
         },
         source: {
             type: String,
-            enum: ["serato", "csv", "m3u", "mixed", "tracklist", "rekordbox"],
+            enum: ["serato", "rekordbox", "virtualdj", "csv", "m3u", "mixed", "tracklist"],
             default: "serato",
         },
         status: {

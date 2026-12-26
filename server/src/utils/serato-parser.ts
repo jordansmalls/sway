@@ -20,10 +20,12 @@ export interface ParsedTrackMetadata {
     rawPath?: string | null;
 }
 
+import type { CrateSource } from "../models/crate.model";
+
 export interface ParsedCrate {
     name: string;
     parentPath: string[];
-    source: "serato_crate" | "serato_library" | "csv" | "m3u" | "tracklist";
+    source: CrateSource;
     sourceFileName: string;
     version?: string | null;
     tracks: ParsedTrackMetadata[];
@@ -118,7 +120,7 @@ registerAliases("year", ["year", "release year"]);
 registerAliases("label", ["label", "publisher", "record label", "label name"]);
 registerAliases("remixer", ["remixer", "remix", "remixed by"]);
 registerAliases("comment", ["comment", "comments", "notes", "note"]);
-registerAliases("grouping", ["grouping", "group", "groups"]);
+registerAliases("grouping", ["grouping", "group", "groups", "my tag", "mytag"]);
 registerAliases("path", [
     "filename",
     "file name",
@@ -429,7 +431,8 @@ export function normalizeMusicalKeyToCamelot(rawKey?: string | null): string | n
         return null;
     }
 
-    const match = raw.toLowerCase().match(/^([a-g])([#b]?)(.*)$/);
+    const normalizedKey = raw.replace(/♯/g, "#").replace(/♭/g, "b");
+    const match = normalizedKey.toLowerCase().match(/^([a-g])([#b]?)(.*)$/);
     if (!match) return null;
     const root = match[1] ?? "";
     const accidental = match[2] ?? "";

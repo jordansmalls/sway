@@ -1,6 +1,10 @@
 import mongoose, { Schema } from "mongoose";
 
-export type ConnectionSourceType = "serato_crate" | "tracklist";
+export type ConnectionSourceType =
+    | "serato_crate"
+    | "rekordbox_playlist"
+    | "virtualdj_crate"
+    | "tracklist";
 
 const connectionTrackSchema = new Schema(
     {
@@ -48,7 +52,7 @@ const trackConnectionSchema = new Schema(
         },
         sourceType: {
             type: String,
-            enum: ["serato_crate", "tracklist"],
+            enum: ["serato_crate", "rekordbox_playlist", "virtualdj_crate", "tracklist"],
             default: "serato_crate",
         },
         pairKey: {

@@ -765,4 +765,229 @@ describe("Library Import & Crate API", () => {
             expect(oversizedOtherRes.status).toBe(413);
         });
     });
+
+    describe("Multi-DJ Platform Support (Rekordbox, VirtualDJ & Mixed)", () => {
+        it("imports Rekordbox playlists + Rekordbox collection and excludes rekordbox_library from connections", async () => {
+            const { userId, cookie } = await registerUser("dj-rekordbox@example.com");
+
+            const res = await request(app)
+                .post("/api/library/import")
+                .set("Cookie", cookie)
+                .send({
+                    source: "rekordbox",
+                    fileNames: ["rekordbox.xml"],
+                    crates: [
+                        {
+                            name: "Main Room",
+                            parentPath: ["Club Sets"],
+                            source: "rekordbox_playlist",
+                            sourceFileName: "rekordbox.xml",
+                            tracks: [
+                                {
+                                    title: "One More Time",
+                                    artist: "Daft Punk",
+                                    genre: "French House",
+                                    bpm: 123,
+                                    musicalKey: "D",
+                                    year: 2001,
+                                },
+                                {
+                                    title: "Latch",
+                                    artist: "Disclosure",
+                                    genre: "UK Garage",
+                                    bpm: 122,
+                                    musicalKey: "Fm",
+                                    year: 2012,
+                                },
+                            ],
+                        },
+                        {
+                            name: "Rekordbox Collection",
+                            parentPath: [],
+                            source: "rekordbox_library",
+                            sourceFileName: "rekordbox.xml",
+                            tracks: [
+                                {
+                                    title: "Collection Only Alpha",
+                                    artist: "Kaytranada",
+                                    genre: "Electronic",
+                                    bpm: 115,
+                                    musicalKey: "Am",
+                                },
+                                {
+                                    title: "Collection Only Beta",
+                                    artist: "Peggy Gou",
+                                    genre: "House",
+                                    bpm: 126,
+                                    musicalKey: "Cm",
+                                },
+                            ],
+                        },
+                    ],
+                })
+                .expect(201);
+
+            expect(res.body.import.source).toBe("rekordbox");
+            expect(res.body.import.crateCount).toBe(2);
+            expect(res.body.import.uniqueTrackCount).toBe(4);
+
+            const connections = await TrackConnection.find({ userId }).lean();
+            expect(connections).toHaveLength(1);
+            expect(connections[0]?.sourceType).toBe("rekordbox_playlist");
+            expect(
+                connections.some((c) => c.pairKey.includes("collection only alpha")),
+            ).toBe(false);
+
+            // Match prioritizes curated playlists ahead of full-library dumps
+            const matchRes = await request(app)
+                .post("/api/library/match")
+                .set("Cookie", cookie)
+                .send({
+                    tracks: [
+                        { id: "q1", title: "One More Time", artist: "Daft Punk" },
+                        { id: "q2", title: "Collection Only Alpha", artist: "Kaytranada" },
+                    ],
+                })
+                .expect(200);
+
+            expect(matchRes.body.matches.q1.inCrate).toBe(true);
+            expect(matchRes.body.matches.q1.crateNames).toEqual(["Main Room"]);
+            expect(matchRes.body.matches.q2.inCrate).toBe(true);
+            expect(matchRes.body.matches.q2.crateNames).toEqual(["Rekordbox Collection"]);
+        });
+
+        it("imports VirtualDJ crates + library and supports merging all three DJ platforms cleanly", async () => {
+            const { userId, cookie } = await registerUser("dj-vdj-mixed@example.com");
+
+            const vdjRes = await request(app)
+                .post("/api/library/import")
+                .set("Cookie", cookie)
+                .send({
+                    source: "virtualdj",
+                    fileNames: ["database.xml", "Peak Hour.vdjfolder"],
+                    crates: [
+                        {
+                            name: "VDJ Peak",
+                            parentPath: ["Club"],
+                            source: "virtualdj_crate",
+                            sourceFileName: "Peak Hour.vdjfolder",
+                            tracks: [
+                                {
+                                    title: "One More Time",
+                                    artist: "Daft Punk",
+                                    genre: "French House",
+                                    bpm: 123,
+                                    camelotKey: "10B",
+                                },
+                                {
+                                    title: "Last Last",
+                                    artist: "Burna Boy",
+                                    genre: "Afrobeats",
+                                    bpm: 108,
+                                    musicalKey: "Am",
+                                },
+                            ],
+                        },
+                        {
+                            name: "VirtualDJ Library",
+                            parentPath: [],
+                            source: "virtualdj_library",
+                            sourceFileName: "database.xml",
+                            tracks: [
+                                {
+                                    title: "VDJ Library Only A",
+                                    artist: "Rihanna",
+                                    bpm: 128,
+                                },
+                                {
+                                    title: "VDJ Library Only B",
+                                    artist: "Beyonce",
+                                    bpm: 118,
+                                },
+                            ],
+                        },
+                    ],
+                })
+                .expect(201);
+
+            expect(vdjRes.body.import.source).toBe("virtualdj");
+            const vdjConnections = await TrackConnection.find({ userId }).lean();
+            expect(vdjConnections).toHaveLength(1);
+            expect(vdjConnections[0]?.sourceType).toBe("virtualdj_crate");
+            expect(
+                vdjConnections.some((c) => c.pairKey.includes("vdj library only")),
+            ).toBe(false);
+
+            // Now merge a Serato + Rekordbox import into the same user's library
+            const mixedRes = await request(app)
+                .post("/api/library/import")
+                .set("Cookie", cookie)
+                .send({
+                    source: "mixed",
+                    replaceExisting: false,
+                    fileNames: ["Warmup.crate", "rekordbox.xml"],
+                    crates: [
+                        {
+                            name: "Serato Warmup",
+                            source: "serato_crate",
+                            tracks: [
+                                {
+                                    title: "One More Time",
+                                    artist: "Daft Punk",
+                                    bpm: 123,
+                                    camelotKey: "10B",
+                                },
+                            ],
+                        },
+                        {
+                            name: "Rekordbox Rooftop",
+                            source: "rekordbox_playlist",
+                            tracks: [
+                                {
+                                    title: "One More Time",
+                                    artist: "Daft Punk",
+                                    bpm: 123,
+                                    camelotKey: "10B",
+                                },
+                            ],
+                        },
+                    ],
+                })
+                .expect(201);
+
+            expect(mixedRes.body.import.source).toBe("mixed");
+
+            const cratesRes = await request(app)
+                .get("/api/library/crates")
+                .set("Cookie", cookie)
+                .expect(200);
+
+            const sources = cratesRes.body.crates.map((c: { source: string }) => c.source);
+            expect(sources).toEqual(
+                expect.arrayContaining([
+                    "virtualdj_crate",
+                    "virtualdj_library",
+                    "serato_crate",
+                    "rekordbox_playlist",
+                ]),
+            );
+
+            // One More Time spans curated crates from all 3 platforms -> shows up as a bridge track!
+            const trendsRes = await request(app)
+                .get("/api/library/trends")
+                .set("Cookie", cookie)
+                .expect(200);
+
+            const bridge = trendsRes.body.trends.bridgeTracks.find(
+                (t: { title: string }) => t.title === "One More Time",
+            );
+            expect(bridge).toBeDefined();
+            expect(bridge.crateCount).toBe(3);
+            expect(bridge.crateNames).toEqual([
+                "Rekordbox Rooftop",
+                "Serato Warmup",
+                "VDJ Peak",
+            ]);
+        });
+    });
 });

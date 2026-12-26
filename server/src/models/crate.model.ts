@@ -3,10 +3,14 @@ import mongoose, { Schema } from "mongoose";
 export type CrateSource =
     | "serato_crate"
     | "serato_library"
+    | "rekordbox_playlist"
+    | "rekordbox_library"
+    | "rekordbox_xml"
+    | "virtualdj_crate"
+    | "virtualdj_library"
     | "csv"
     | "m3u"
-    | "tracklist"
-    | "rekordbox_xml";
+    | "tracklist";
 
 const bpmRangeSchema = new Schema(
     {
@@ -81,10 +85,14 @@ const crateSchema = new Schema(
             enum: [
                 "serato_crate",
                 "serato_library",
+                "rekordbox_playlist",
+                "rekordbox_library",
+                "rekordbox_xml",
+                "virtualdj_crate",
+                "virtualdj_library",
                 "csv",
                 "m3u",
                 "tracklist",
-                "rekordbox_xml",
             ],
             default: "serato_crate",
         },

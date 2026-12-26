@@ -46,7 +46,7 @@ function parsePositiveQueryInt(value: unknown, fallback: number): number {
 }
 
 /**
- * @desc    Import parsed Serato / DJ crates & library metadata
+ * @desc    Import parsed DJ crates & library metadata (Serato, Rekordbox, VirtualDJ)
  * @route   POST /api/library/import
  * @access  PRIVATE
  */
@@ -59,10 +59,12 @@ export const importLibrary = async (req: Request, res: Response) => {
     try {
         const result = await ingestLibraryMetadata(userId, req.body);
         enrichLog({
+            source: result.import.source,
             crateCount: result.import.crateCount,
             trackCount: result.import.trackCount,
         });
         trackEvent("library_imported", {
+            source: result.import.source,
             crateCount: result.import.crateCount,
             trackCount: result.import.trackCount,
         });
