@@ -8,6 +8,7 @@ import { demoDisplayQr } from "./demo.display";
 import { DemoSpotifyError, getDemoSpotifyTrack, searchDemoSpotify, sendDemoSpotifyError } from "./demo.spotify";
 import type { RoomRecapAiInsight } from "../models/room-recap.model";
 import { computeRecapStats, formatRoomRecapResponse, pickThemeVariant } from "../services/room-recap.service";
+import { enrichLog } from "../config/logger";
 
 export const DEMO_LIFETIME_MS = 30 * 60_000;
 export const hashDemoToken = (token: string) => createHash("sha256").update(token).digest("hex");
@@ -47,6 +48,7 @@ demoRouter.use(async (req, res, next) => {
     if (!session || session.expiresAt.getTime() <= Date.now()) return fail(res, 410, "Your demo has expired. Start a new demo to keep exploring.");
     res.locals.demo = session;
     res.locals.role = session.djTokenHash === hash ? "dj" : "guest";
+    enrichLog({ demoSessionId: String(session._id), demoRole: res.locals.role });
     next();
 });
 demoRouter.use(limiter(60_000, 180, { keyGenerator: (_req, res) => String(res.locals.demo._id) }));

@@ -1,7 +1,7 @@
 import type { Server, Socket } from "socket.io";
 import Room from "../models/room.model.js";
 import RoomVisit from "../models/room-visit.model.js";
-import { logger } from "../config/logger.js";
+import { enrichLog, logger } from "../config/logger.js";
 
 const OBJECT_ID_REGEX = /^[a-fA-F0-9]{24}$/;
 
@@ -263,6 +263,7 @@ export function createRoomPresenceTracker({
 
         if (!isCurrentOp(socket.id, roomId, seq) || !socket.connected) return;
         if (!room) return;
+        enrichLog({ roomId, ...(userId ? { userId } : {}) });
 
         const isRoomOwner = Boolean(userId && userId === String(room.roomCreator));
         const isCountedGuest = room.active && role === "guest" && !isRoomOwner;

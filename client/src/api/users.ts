@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tansta
 import type { AnalyticsSong, AnalyticsTotals } from "@/api/analytics"
 import { apiClient } from "@/api/client"
 import type { ApiMessageResponse, Room, User } from "@/api/types"
+import { identifyPostHogUser, resetPostHogUser } from "@/lib/posthog"
 import { disconnectSocket } from "@/lib/socket"
 
 type UserResponse = {
@@ -84,6 +85,9 @@ export const userKeys = {
 
 export async function getCurrentUser() {
   const { data } = await apiClient.get<CurrentUserResponse>("/api/users/me")
+  if (data.user) {
+    identifyPostHogUser(data.user)
+  }
   return data
 }
 
@@ -163,6 +167,7 @@ export function useCurrentUser() {
 
 /** Drops everything tied to the old session: live room channels and all cached server data. */
 export function clearSession(queryClient: QueryClient) {
+  resetPostHogUser()
   disconnectSocket()
   queryClient.clear()
 }

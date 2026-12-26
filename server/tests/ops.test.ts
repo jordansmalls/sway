@@ -117,9 +117,11 @@ describe("Graceful shutdown", () => {
     it("shuts down an idle server immediately", async () => {
         const { server, io } = await startServer();
         const disconnect = vi.fn(async () => {});
+        const flushTelemetry = vi.fn(async () => {});
         const started = Date.now();
-        expect(await createShutdown({ server, io, disconnect, log: () => {} })("SIGTERM")).toEqual({ timedOut: false });
+        expect(await createShutdown({ server, io, disconnect, flushTelemetry, log: () => {} })("SIGTERM")).toEqual({ timedOut: false });
         expect(Date.now() - started).toBeLessThan(1_000);
         expect(disconnect).toHaveBeenCalledOnce();
+        expect(flushTelemetry).toHaveBeenCalledOnce();
     });
 });

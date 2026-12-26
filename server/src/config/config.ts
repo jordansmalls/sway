@@ -10,7 +10,14 @@ const corsOptions = {
     origin: frontendUrl,
     credentials: true,
     methods: ["GET", "POST", "PUT", "DELETE", "PATCH"],
-    allowedHeaders: ["Content-Type", "Authorization", "X-Demo-Token"],
+    allowedHeaders: [
+        "Content-Type",
+        "Authorization",
+        "X-Demo-Token",
+        "X-PostHog-Distinct-Id",
+        "X-PostHog-Session-Id",
+    ],
+    exposedHeaders: ["X-Request-Id"],
 };
 
 interface AppConfig {
@@ -27,6 +34,10 @@ interface AppConfig {
     email_from: string;
     openai_api_key: string | undefined;
     openai_model: string;
+    posthog_api_key: string | undefined;
+    posthog_host: string;
+    posthog_logs_enabled: boolean;
+    log_format: string | undefined;
 }
 
 const config: AppConfig = {
@@ -43,6 +54,10 @@ const config: AppConfig = {
     email_from: process.env.RESEND_FROM_EMAIL || "Sway <no-reply@sway.onl>",
     openai_api_key: process.env.OPENAI_API_KEY?.trim() || undefined,
     openai_model: process.env.OPENAI_MODEL?.trim() || "gpt-5-mini",
+    posthog_api_key: process.env.POSTHOG_API_KEY || process.env.POSTHOG_PROJECT_TOKEN || undefined,
+    posthog_host: (process.env.POSTHOG_HOST || "https://us.i.posthog.com").replace(/\/$/, ""),
+    posthog_logs_enabled: process.env.POSTHOG_LOGS_ENABLED !== "false",
+    log_format: process.env.LOG_FORMAT || undefined,
 };
 
 export function validateRuntimeConfig() {

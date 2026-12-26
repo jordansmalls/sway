@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { apiClient } from "@/api/client"
 import type { ApiMessageResponse, User } from "@/api/types"
 import { clearSession, userKeys } from "@/api/users"
+import { identifyPostHogUser } from "@/lib/posthog"
 
 export type AuthUser = User
 
@@ -98,6 +99,7 @@ export function useSignupMutation() {
   return useMutation({
     mutationFn: signup,
     onSuccess: ({ user }) => {
+      identifyPostHogUser(user)
       queryClient.setQueryData(userKeys.me(), { success: true, user })
     },
   })
@@ -109,6 +111,7 @@ export function useLoginMutation() {
   return useMutation({
     mutationFn: login,
     onSuccess: ({ user }) => {
+      identifyPostHogUser(user)
       queryClient.setQueryData(userKeys.me(), { success: true, user })
     },
   })
@@ -132,6 +135,7 @@ export function useCreateUsernameMutation() {
   return useMutation({
     mutationFn: createUsername,
     onSuccess: ({ user }) => {
+      identifyPostHogUser(user)
       queryClient.setQueryData(userKeys.me(), { success: true, user })
       queryClient.invalidateQueries({ queryKey: userKeys.all })
     },

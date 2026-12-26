@@ -1,0 +1,69 @@
+import posthog from "posthog-js"
+
+const posthogKey = (
+  import.meta.env.VITE_POSTHOG_KEY ||
+  import.meta.env.VITE_POSTHOG_PROJECT_TOKEN ||
+  ""
+).trim()
+const posthogHost = (
+  import.meta.env.VITE_POSTHOG_HOST || "https://us.i.posthog.com"
+)
+  .trim()
+  .replace(/\/$/, "")
+
+let initialized = false
+let lastIdentifiedUserId: string | null = null
+
+export function initPostHog() {
+  if (initialized || !posthogKey || typeof window === "undefined") return
+  posthog.init(posthogKey, {
+    api_host: posthogHost,
+    person_profiles: "identified_only",
+    capture_pageview: "history_change",
+    capture_pageleave: true,
+    capture_exceptions: true,
+    session_recording: {
+      maskAllInputs: false,
+      maskInputOptions: {
+        password: true,
+      },
+    },
+  })
+  initialized = true
+}
+
+export function identifyPostHogUser(user: {
+  _id: string
+  username?: string | null
+}) {
+  if (!initialized || !user._id || lastIdentifiedUserId === user._id) return
+  lastIdentifiedUserId = user._id
+  posthog.identify(
+    user._id,
+    user.username ? { username: user.username } : undefined
+  )
+}
+
+export function resetPostHogUser() {
+  lastIdentifiedUserId = null
+  if (!initialized) return
+  posthog.reset()
+}
+
+export function captureClientException(
+  error: unknown,
+  properties?: Record<string, unknown>
+) {
+  if (!initialized) return
+  posthog.captureException(error, properties)
+}
+
+export function getPostHogCorrelationHeaders(): Record<string, string> {
+  if (!initialized) return {}
+  const headers: Record<string, string> = {}
+  const distinctId = posthog.get_distinct_id?.()
+  const sessionId = posthog.get_session_id?.()
+  if (distinctId) headers["X-PostHog-Distinct-Id"] = distinctId
+  if (sessionId) headers["X-PostHog-Session-Id"] = sessionId
+  return headers
+}

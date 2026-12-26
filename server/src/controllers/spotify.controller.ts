@@ -1,14 +1,18 @@
 import axios from "axios";
 import type { Request, Response } from "express";
 import { getSpotifyArtistTopTracks, getSpotifyTrack, searchSpotify, sendSpotifyError, SpotifyError } from "../services/spotify-client.js";
+import { enrichLog } from "../config/logger.js";
 export { getAccessToken } from "../services/spotify-token.js";
 
 // Only the endpoint, upstream status and code: Axios errors carry request headers with API credentials.
 function logSpotifyError(req: Request, endpoint: string, error: unknown) {
+    const status = error instanceof SpotifyError ? error.upstreamStatus : axios.isAxiosError(error) ? error.response?.status : undefined;
+    const code = error instanceof SpotifyError ? error.code : axios.isAxiosError(error) ? error.code : undefined;
+    enrichLog({ spotifyEndpoint: endpoint, spotifyStatus: status, spotifyCode: code });
     req.log.error({
         endpoint,
-        status: error instanceof SpotifyError ? error.upstreamStatus : axios.isAxiosError(error) ? error.response?.status : undefined,
-        code: error instanceof SpotifyError ? error.code : axios.isAxiosError(error) ? error.code : undefined,
+        status,
+        code,
     }, "Spotify request failed");
 }
 

@@ -4,6 +4,7 @@ import { Types } from "mongoose";
 import User from "../models/user.model.js";
 import Room from "../models/room.model.js";
 import config from "../config/config.js";
+import { enrichLog } from "../config/logger.js";
 
 type SessionUser = NonNullable<Awaited<ReturnType<typeof resolveSession>>["user"]>;
 
@@ -61,6 +62,7 @@ const protect = async (req: Request, res: Response, next: NextFunction) => {
     }
 
     req.user = session.user;
+    enrichLog({ userId: String(session.user._id) });
     next();
 };
 
@@ -70,7 +72,10 @@ const optionalProtect = async (req: Request, _res: Response, next: NextFunction)
     if (typeof token === "string" && token) {
         try {
             const session = await resolveSession(token);
-            if (session.user) req.user = session.user;
+            if (session.user) {
+                req.user = session.user;
+                enrichLog({ userId: String(session.user._id) });
+            }
         } catch {
             // Public reads remain available if token validation or the user lookup fails.
         }
@@ -90,6 +95,7 @@ const identifyRoomOwner = async (req: Request, res: Response, next: NextFunction
         if (user && await Room.exists({ _id: roomId, roomCreator: user._id })) {
             req.user = user;
             res.locals.roomOwner = true;
+            enrichLog({ userId: String(user._id), roomOwner: true });
         }
     }
     next();

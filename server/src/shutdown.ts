@@ -3,6 +3,7 @@ import type { Server as SocketServer } from "socket.io";
 import mongoose from "mongoose";
 import { setShuttingDown } from "./controllers/health.controller";
 import { logger } from "./config/logger";
+import { shutdownPostHog } from "./config/posthog";
 
 type ShutdownOptions = {
     server: HttpServer;
@@ -10,6 +11,7 @@ type ShutdownOptions = {
     // How long in-flight requests get to finish before their connections are closed.
     timeoutMs?: number;
     disconnect?: () => Promise<void>;
+    flushTelemetry?: () => Promise<void>;
     log?: (message: string) => void;
 };
 
@@ -22,6 +24,7 @@ export const createShutdown = ({
     io,
     timeoutMs = 10_000,
     disconnect = () => mongoose.disconnect(),
+    flushTelemetry = shutdownPostHog,
     log = (message) => logger.info(message),
 }: ShutdownOptions) => {
     let shutdown: Promise<{ timedOut: boolean }> | undefined;
@@ -51,6 +54,7 @@ export const createShutdown = ({
             }
 
             await disconnect();
+            await flushTelemetry().catch(() => {});
             log("Shutdown complete.");
             return { timedOut };
         })();

@@ -1,5 +1,7 @@
 import { STATUS_CODES } from "node:http";
 import type { ErrorRequestHandler } from "express";
+import { getLogContext } from "../config/logger";
+import { captureServerException } from "../config/posthog";
 
 /**
  * Keep client error statuses and return the controllers' JSON error shape.
@@ -40,6 +42,15 @@ const errorHandler: ErrorRequestHandler = (err, req, res, next) => {
 
     // pino-http logs the request at error level with this attached as `err`.
     res.err = err;
+    captureServerException(
+        err,
+        {
+            statusCode: 500,
+            method: req.method,
+            path: req.originalUrl,
+        },
+        getLogContext(),
+    );
     return res.status(500).json({
         success: false,
         error: "Internal Server Error",

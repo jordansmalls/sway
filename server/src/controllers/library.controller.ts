@@ -1,4 +1,5 @@
 import type { Request, Response } from "express";
+import { enrichLog } from "../config/logger";
 import {
     clearUserLibrary,
     computePersonalLibraryTrends,
@@ -57,6 +58,11 @@ export const importLibrary = async (req: Request, res: Response) => {
 
     try {
         const result = await ingestLibraryMetadata(userId, req.body);
+        enrichLog({
+            action: "library.import",
+            crateCount: result.import.crateCount,
+            trackCount: result.import.trackCount,
+        });
         return res.status(201).json({
             success: true,
             import: result.import,

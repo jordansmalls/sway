@@ -1,5 +1,6 @@
 import axios from "axios"
 import { activeDemoToken, isDemoExperience } from "@/lib/demo-session"
+import { getPostHogCorrelationHeaders } from "@/lib/posthog"
 
 export const apiClient = axios.create({
   baseURL: import.meta.env.VITE_API_URL || "",
@@ -9,6 +10,10 @@ export const apiClient = axios.create({
 // Existing room components use the sandbox's matching API contracts in demo routes.
 // Fail closed if the token is missing; never fall back to a real account cookie.
 apiClient.interceptors.request.use((config) => {
+  const correlationHeaders = getPostHogCorrelationHeaders()
+  for (const [key, value] of Object.entries(correlationHeaders)) {
+    config.headers.set(key, value)
+  }
   if (isDemoExperience()) {
     const token = activeDemoToken()
     if (!token) throw new Error("Start a demo before opening a demo room.")

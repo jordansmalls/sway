@@ -2,7 +2,7 @@ import config from "./config/config.js";
 import { Server as HttpServer } from "http";
 import { Server, Socket } from "socket.io";
 import { initSocketIO } from "./controllers/request.controller.js";
-import { logger } from "./config/logger.js";
+import { logger, runWithLogContext } from "./config/logger.js";
 import { parseCookieHeader } from "./utils/parse-cookies.js";
 import { isValidGuestId } from "./middlewares/guest.middleware.js";
 import { resolveSession } from "./middlewares/auth.middleware.js";
@@ -66,16 +66,31 @@ export const initSocket = (httpServer: HttpServer, options: InitSocketOptions = 
         const identity = { guestId, getUserId };
 
         socket.on("join-room", (payload: unknown) => {
-            void presence.handleJoin(socket, payload, identity);
+            runWithLogContext(
+                { socketId: socket.id, ...(guestId ? { guestId } : {}), action: "socket.join-room" },
+                () => {
+                    void presence.handleJoin(socket, payload, identity);
+                },
+            );
         });
         socket.on("leave-room", (roomId: unknown) => {
-            void presence.handleLeave(socket, roomId);
+            runWithLogContext(
+                { socketId: socket.id, ...(guestId ? { guestId } : {}), action: "socket.leave-room" },
+                () => {
+                    void presence.handleLeave(socket, roomId);
+                },
+            );
         });
 
         // Room updates are emitted only by server controllers.
         socket.on("disconnect", () => {
-            presence.handleDisconnect(socket);
-            logger.debug({ socketId: socket.id }, "Socket disconnected");
+            runWithLogContext(
+                { socketId: socket.id, ...(guestId ? { guestId } : {}), action: "socket.disconnect" },
+                () => {
+                    presence.handleDisconnect(socket);
+                    logger.debug({ socketId: socket.id }, "Socket disconnected");
+                },
+            );
         });
     });
 
