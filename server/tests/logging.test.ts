@@ -2,9 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import express from "express";
 import request from "supertest";
 import { app } from "../src/app";
-import { enrichLog, httpLogger, logger } from "../src/config/logger";
+import { enrichLog, httpLogger, logger, trackEvent } from "../src/config/logger";
 import { formatPrettyLogLine } from "../src/config/log-formatter";
 import { createPostHogLogShipper } from "../src/config/posthog-logs";
+import * as posthog from "../src/config/posthog";
 import { errorHandler } from "../src/middlewares/error.middleware";
 
 type Line = Record<string, any>;
@@ -220,6 +221,93 @@ describe("Request logging", () => {
             sessionId: "ph-session-77",
         });
         expect(done.secret).toBeUndefined();
+    });
+
+    it("tracks named product events on wide events and forwards merged context to PostHog", async () => {
+        const captureSpy = vi.spyOn(posthog, "captureServerEvent");
+        const dj = await register();
+        expect(completed("POST", "/api/auth")).toMatchObject({ action: "user_signed_up", userId: dj.id });
+
+        await request(app)
+            .post("/api/auth/login")
+            .set("X-PostHog-Session-Id", "sess-login-1")
+            .send({ identifier: "dj@example.com", password: "password123" })
+            .expect(200);
+        expect(completed("POST", "/api/auth/login")).toMatchObject({
+            action: "user_logged_in",
+            userId: dj.id,
+            sessionId: "sess-login-1",
+        });
+
+        const created = await request(app)
+            .post("/api/rooms")
+            .set("Cookie", dj.cookie)
+            .send({ roomName: "Club", roomDescription: "Tracked" })
+            .expect(201);
+        const roomId = String(created.body.newRoom._id);
+        expect(completed("POST", "/api/rooms")).toMatchObject({ action: "room_created", userId: dj.id, roomId });
+
+        const submitted = await request(app)
+            .post("/api/requests")
+            .send({ roomId, track: { id: "t", name: "Song", artist: "Artist" } })
+            .expect(201);
+        const requestId = String(submitted.body.request._id);
+        expect(completed("POST", "/api/requests")).toMatchObject({ action: "request_submitted", roomId });
+
+        await request(app).put("/api/requests/vote").send({ requestId }).expect(200);
+        expect(completed("PUT", "/api/requests/vote")).toMatchObject({ action: "request_upvoted", roomId });
+
+        await request(app).put(`/api/requests/${requestId}/mark-playing`).set("Cookie", dj.cookie).expect(200);
+        expect(completed("PUT", `/api/requests/${requestId}/mark-playing`)).toMatchObject({ action: "request_marked_playing", roomId });
+
+        await request(app).put(`/api/requests/${requestId}/mark-played`).set("Cookie", dj.cookie).expect(200);
+        expect(completed("PUT", `/api/requests/${requestId}/mark-played`)).toMatchObject({ action: "request_marked_played", roomId });
+
+        await request(app).delete(`/api/requests/${requestId}/delete`).set("Cookie", dj.cookie).expect(200);
+        expect(completed("DELETE", `/api/requests/${requestId}/delete`)).toMatchObject({ action: "request_deleted", roomId });
+
+        await request(app).put("/api/rooms/end").set("Cookie", dj.cookie).send({ roomId }).expect(200);
+        expect(completed("PUT", "/api/rooms/end")).toMatchObject({ action: "room_ended", roomId });
+
+        expect(captureSpy).toHaveBeenCalledWith(
+            "user_logged_in",
+            undefined,
+            expect.objectContaining({
+                userId: dj.id,
+                sessionId: "sess-login-1",
+                requestId: expect.any(String),
+            }),
+        );
+        expect(captureSpy).toHaveBeenCalledWith(
+            "request_marked_played",
+            { demotedCount: 0 },
+            expect.objectContaining({
+                userId: dj.id,
+                roomId,
+                requestId: expect.any(String),
+            }),
+        );
+
+        const customApp = express();
+        customApp.use(httpLogger);
+        customApp.post("/custom", (_req, res) => {
+            trackEvent("custom_action", { count: 2 }, { userId: "u-1", roomId: "r-1" });
+            res.status(200).json({ ok: true });
+        });
+        const customRes = await request(customApp)
+            .post("/custom")
+            .set("X-PostHog-Session-Id", "sess-custom")
+            .expect(200);
+        expect(captureSpy).toHaveBeenCalledWith(
+            "custom_action",
+            { count: 2 },
+            expect.objectContaining({
+                requestId: customRes.headers["x-request-id"],
+                userId: "u-1",
+                roomId: "r-1",
+                sessionId: "sess-custom",
+            }),
+        );
     });
 });
 

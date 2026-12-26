@@ -16,6 +16,7 @@ import {
     triggerRoomRecapGeneration,
 } from "../services/room-recap.service";
 import { clearRoomPresence, getLiveGuestCount } from "../services/room-presence";
+import { trackEvent } from "../config/logger";
 import type { NextFunction, Request as ExpressRequest, Response } from "express";
 
 /**
@@ -170,6 +171,11 @@ export const createRoom = async (req: ExpressRequest, res: Response) => {
 
         //  generate room QR code
         await Room.generateRoomQr(newRoom._id);
+        trackEvent(
+            "room_created",
+            { allowExplicit: newRoom.allowExplicit },
+            { roomId: String(newRoom._id) },
+        );
 
         return res.status(201).json({
             success: true,
@@ -398,6 +404,7 @@ export const endRoom = async (req: ExpressRequest, res: Response, next: NextFunc
 
         clearRoomPresence(String(ended._id));
         emitRoomEnded(roomId);
+        trackEvent("room_ended", undefined, { roomId: String(ended._id) });
 
         void triggerRoomRecapGeneration(ended._id).catch((err) => {
             req.log.warn({ err, roomId: String(ended._id) }, "Background room recap generation failed");
@@ -476,6 +483,7 @@ export const deleteRoom = async (req: ExpressRequest<{ roomId: string }>, res: R
         await RoomRecap.deleteOne({ roomId: room._id });
         await RoomVisit.deleteMany({ roomId: room._id });
         clearRoomPresence(String(room._id));
+        trackEvent("room_deleted", undefined, { roomId: String(room._id) });
 
         // return success response
         return res.status(200).json({

@@ -4,6 +4,7 @@ import generateToken, { clearAuthToken } from "../utils/generate.jwt";
 import validator from "validator";
 import { userHasActiveRoom } from "../utils/user.has.active.room";
 import { isDuplicateKeyError } from "../utils/is.duplicate.key.error";
+import { trackEvent } from "../config/logger";
 
 /**
  * @desc    Create user account
@@ -67,6 +68,7 @@ export const createUserAccount = async (req: Request, res: Response) => {
         }
 
         generateToken(res, user._id.toString(), user.sessionVersion);
+        trackEvent("user_signed_up", undefined, { userId: String(user._id) });
 
         return res.status(201).json({
             success: true,
@@ -170,6 +172,7 @@ export const createUsername = async (req: Request, res: Response) => {
         user.hasUsername = true;
 
         const updatedUser = await user.save();
+        trackEvent("username_created", undefined, { userId: String(userId) });
 
         return res.status(201).json({
             success: true,
@@ -310,6 +313,7 @@ export const loginUserAccount = async (req: Request, res: Response) => {
 
         if (user && user.active && (await user.comparePassword(password))) {
             generateToken(res, user._id.toString(), user.sessionVersion);
+            trackEvent("user_logged_in", undefined, { userId: String(user._id) });
             return res.status(200).json({
                 success: true,
                 message: "You've been successfully logged in.",
@@ -349,6 +353,7 @@ export const loginUserAccount = async (req: Request, res: Response) => {
 export const logoutUserAccount = (req: Request, res: Response) => {
     try {
         clearAuthToken(res);
+        trackEvent("user_logged_out");
 
         return res.status(200).json({
             success: true,

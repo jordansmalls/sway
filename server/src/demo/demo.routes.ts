@@ -8,7 +8,7 @@ import { demoDisplayQr } from "./demo.display";
 import { DemoSpotifyError, getDemoSpotifyTrack, searchDemoSpotify, sendDemoSpotifyError } from "./demo.spotify";
 import type { RoomRecapAiInsight } from "../models/room-recap.model";
 import { computeRecapStats, formatRoomRecapResponse, pickThemeVariant } from "../services/room-recap.service";
-import { enrichLog } from "../config/logger";
+import { enrichLog, trackEvent } from "../config/logger";
 
 export const DEMO_LIFETIME_MS = 30 * 60_000;
 export const hashDemoToken = (token: string) => createHash("sha256").update(token).digest("hex");
@@ -36,6 +36,7 @@ demoRouter.post("/session", demoCreationLimiter, async (_req, res) => {
         djTokenHash: hashDemoToken(djToken), guestTokenHash: hashDemoToken(guestToken),
         expiresAt: new Date(Date.now() + DEMO_LIFETIME_MS), ...seedDemo(),
     });
+    trackEvent("demo_started", { demoSessionId: String(session._id) });
     res.status(201).json({ success: true, djToken, guestToken, expiresAt: session.expiresAt,
         room: session.room, user: session.user });
 });
@@ -87,7 +88,10 @@ demoRouter.post("/reset", async (_req, res) => {
     session.user = { ...seed.user, _id: session.user._id };
     session.requests = seed.requests.map((request) => ({ ...request, roomId: session.room._id }));
     session.votedIds = [];
-    if (await save(session, res)) res.json({ success: true, message: "Demo reset." });
+    if (await save(session, res)) {
+        trackEvent("demo_reset", { demoSessionId: String(session._id) });
+        res.json({ success: true, message: "Demo reset." });
+    }
 });
 
 // Only these API contracts exist in the sandbox. No normal controllers, credentials,

@@ -1,4 +1,5 @@
 import posthog from "posthog-js"
+import { isDemoExperience } from "@/lib/demo-session"
 
 const posthogKey = (
   import.meta.env.VITE_POSTHOG_KEY ||
@@ -30,13 +31,28 @@ export function initPostHog() {
     },
   })
   initialized = true
+  // Self-heal browsers previously identified as a throwaway sandbox user.
+  if (
+    !isDemoExperience() &&
+    posthog.get_distinct_id?.()?.startsWith("demo-user-")
+  ) {
+    posthog.reset()
+  }
 }
 
 export function identifyPostHogUser(user: {
   _id: string
   username?: string | null
 }) {
-  if (!initialized || !user._id || lastIdentifiedUserId === user._id) return
+  if (
+    !initialized ||
+    !user._id ||
+    isDemoExperience() ||
+    user._id.startsWith("demo-") ||
+    lastIdentifiedUserId === user._id
+  ) {
+    return
+  }
   lastIdentifiedUserId = user._id
   posthog.identify(
     user._id,

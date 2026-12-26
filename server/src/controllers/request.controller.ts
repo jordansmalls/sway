@@ -6,7 +6,7 @@ import { ownedRequestFilter, transitionRequestStatus, undoRequestPlaying as undo
 import Room from "../models/room.model.js";
 import Request from "../models/request.model.js";
 import { resolveRequestTrack } from "../services/request-track.js";
-import { logger } from "../config/logger.js";
+import { logger, trackEvent } from "../config/logger.js";
 
 /** The slice of the socket.io server the controllers emit through; tests pass a stub. */
 type RoomEmitter = { to(room: string): { emit(event: string, data: unknown): unknown } };
@@ -199,6 +199,11 @@ export const createRequest = async (req: ExpressRequest, res: Response, next: Ne
                 if (!request) throw Object.assign(new Error("The queue changed. Please try again."), { status: 409, expose: true });
                 const result = await castVote(String(request._id), guestId);
                 if (!result.alreadyVoted) emitToRoom(canonicalRoomId, alreadyQueued ? "request:updated" : "request:created", result.request);
+                if (!alreadyQueued) {
+                    trackEvent("request_submitted", { roomOwner: capacity.roomOwner }, { roomId: canonicalRoomId });
+                } else if (!result.alreadyVoted) {
+                    trackEvent("request_upvoted", { source: "duplicate_submit" }, { roomId: canonicalRoomId });
+                }
                 return {
                     response: res.status(alreadyQueued ? 200 : 201).json({
                         success: true, alreadyQueued, alreadyVoted: result.alreadyVoted,
@@ -226,7 +231,10 @@ export const upvoteRequest = async (req: ExpressRequest, res: Response, next: Ne
         const result = await castVote(req.body.requestId, req.cookies.sway_guest);
         // The route only carries a request ID; expose the room to the request log.
         res.locals.roomId = String(result.request.roomId);
-        if (!result.alreadyVoted) emitToRoom(result.request.roomId, "request:updated", result.request);
+        if (!result.alreadyVoted) {
+            emitToRoom(result.request.roomId, "request:updated", result.request);
+            trackEvent("request_upvoted", { source: "vote" }, { roomId: String(result.request.roomId) });
+        }
         return res.status(200).json({
             success: true, alreadyVoted: result.alreadyVoted,
             message: result.alreadyVoted ? "You already voted for this request." : `Your upvote on ${result.request.track.title} has been counted!`,
@@ -247,7 +255,14 @@ const markRequestStatus = (to: "playing" | "played") => async (req: ExpressReque
         const result = await transitionRequestStatus(req.params.requestId, req.user!.id, to);
         res.locals.roomId = String(result.request.roomId);
         for (const previous of result.demoted) emitToRoom(previous.roomId, "request:played", previous);
-        if (result.changed) emitToRoom(result.request.roomId, `request:${to}`, result.request);
+        if (result.changed) {
+            emitToRoom(result.request.roomId, `request:${to}`, result.request);
+            trackEvent(
+                to === "playing" ? "request_marked_playing" : "request_marked_played",
+                { demotedCount: result.demoted.length },
+                { roomId: String(result.request.roomId) },
+            );
+        }
         return res.status(200).json({
             success: true,
             changed: result.changed,
@@ -279,6 +294,13 @@ export const undoRequestPlaying = async (req: ExpressRequest<{ requestId: string
             });
         } else if (result.changed && result.request) emitToRoom(result.roomId, "request:updated", result.request);
         if (result.restored) emitToRoom(result.roomId, "request:playing", result.restored);
+        if (result.changed) {
+            trackEvent(
+                "request_playback_undone",
+                { deletedReplay: result.deleted, restoredPrevious: Boolean(result.restored) },
+                { roomId: String(result.roomId) },
+            );
+        }
         return res.status(200).json({
             success: true,
             changed: result.changed,
@@ -312,6 +334,7 @@ export const deleteRequest = async (req: ExpressRequest<{ requestId: string }>, 
 
         // Emit socket event for deletion
         emitToRoom(roomId, "request:deleted", { roomId: String(roomId), requestId });
+        trackEvent("request_deleted", undefined, { roomId: String(roomId) });
 
         return res.status(200).json({
             success: true,

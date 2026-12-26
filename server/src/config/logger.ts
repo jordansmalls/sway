@@ -6,7 +6,11 @@ import pino from "pino";
 import { pinoHttp } from "pino-http";
 import config from "./config";
 import { formatPrettyLogLine } from "./log-formatter";
-import { captureServerException, enqueuePostHogLog } from "./posthog";
+import {
+    captureServerEvent,
+    captureServerException,
+    enqueuePostHogLog,
+} from "./posthog";
 
 export interface WideEventContext {
     requestId?: string;
@@ -48,6 +52,21 @@ export const enrichLog = (fields: Record<string, unknown>): void => {
         }
         store[key] = value;
     }
+};
+
+/** Record a named product event in both the canonical wide event log and PostHog. */
+export const trackEvent = (
+    event: string,
+    properties?: Record<string, unknown>,
+    extraCtx?: Partial<WideEventContext>,
+): void => {
+    enrichLog({
+        action: event,
+        ...(extraCtx?.roomId ? { roomId: extraCtx.roomId } : {}),
+        ...(extraCtx?.userId ? { userId: extraCtx.userId } : {}),
+    });
+    const mergedCtx = { ...logContextStorage.getStore(), ...extraCtx };
+    captureServerEvent(event, properties, mergedCtx);
 };
 
 const isPrettyConsole = () =>
