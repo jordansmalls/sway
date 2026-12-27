@@ -8,6 +8,7 @@ import {
   FileDown,
   Folder,
   Eye,
+  Gauge,
   Layers,
   ListMusic,
   Plus,
@@ -18,7 +19,10 @@ import {
 
 import { getApiErrorMessage } from "@/api/client"
 import { useDeleteRoomMutation, useLatestRoomsQuery } from "@/api/rooms"
+import { useAccountUsageQuery } from "@/api/usage"
 import type { User } from "@/api/types"
+import { Progress } from "@/components/ui/progress"
+import { getQuotaIndicatorClass } from "@/lib/usage-calculator"
 import { AnimatedThemeToggler } from "@/registry/magicui/animated-theme-toggler"
 import { Button } from "@/components/ui/button"
 import {
@@ -71,6 +75,10 @@ export function AppSidebar({
   const hasActiveRoom = Boolean(user?.hasActiveRoom)
   const latestRoomsQuery = useLatestRoomsQuery({ enabled: Boolean(user?._id) })
   const latestRooms = latestRoomsQuery.data?.latestRooms ?? []
+  const usageQuery = useAccountUsageQuery("30d", {
+    enabled: !demo && Boolean(user?._id),
+  })
+  const accountUsage = usageQuery.data?.usage
   const deleteRoomMutation = useDeleteRoomMutation()
   const [roomToDelete, setRoomToDelete] = React.useState<{
     _id: string
@@ -124,6 +132,13 @@ export function AppSidebar({
       iconClassName: "text-emerald-500 dark:text-emerald-400",
       to: "/library",
       active: location.pathname === "/library",
+    },
+    {
+      label: "Usage & Limits",
+      icon: Gauge,
+      iconClassName: "text-amber-500 dark:text-icon-gold",
+      to: "/usage",
+      active: location.pathname === "/usage",
     },
   ]
 
@@ -290,6 +305,42 @@ export function AppSidebar({
       </SidebarContent>
 
       <SidebarFooter className="px-2 pb-3">
+        {!demo && accountUsage ? (
+          <Link
+            to="/usage"
+            className="mb-1.5 block rounded-lg border border-sidebar-border bg-sidebar-accent/40 p-2.5 transition-colors hover:bg-sidebar-accent"
+          >
+            <div className="flex items-center justify-between text-[11px] font-medium">
+              <span className="capitalize text-sidebar-foreground">
+                {accountUsage.plan.name} plan
+              </span>
+              <span className="text-muted-foreground tabular-nums">
+                {accountUsage.quotas.rooms.unlimited
+                  ? `${accountUsage.quotas.rooms.used} rooms`
+                  : `${accountUsage.quotas.rooms.used}/${accountUsage.quotas.rooms.limit} rooms`}
+              </span>
+            </div>
+            <Progress
+              value={
+                accountUsage.quotas.rooms.unlimited
+                  ? 15
+                  : accountUsage.quotas.rooms.percentUsed
+              }
+              className="mt-1.5 h-1.5"
+              indicatorClassName={getQuotaIndicatorClass(
+                accountUsage.quotas.rooms.status
+              )}
+            />
+            <div className="mt-1.5 flex items-center justify-between text-[10px] text-muted-foreground tabular-nums">
+              <span>AI credits ({accountUsage.aiWindow.days}d)</span>
+              <span>
+                {accountUsage.quotas.aiCredits.unlimited
+                  ? `${accountUsage.quotas.aiCredits.used} used`
+                  : `${accountUsage.quotas.aiCredits.used}/${accountUsage.quotas.aiCredits.limit}`}
+              </span>
+            </div>
+          </Link>
+        ) : null}
         <SidebarMenu>
           <SidebarMenuItem>
             <SidebarMenuButton asChild className="h-9">

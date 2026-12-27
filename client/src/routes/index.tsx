@@ -84,6 +84,7 @@ export const router = createBrowserRouter(
             element={<Navigate to="/dashboard" replace />}
           />
           <Route path="/insights" lazy={lazyDefault(() => import("@/pages/Insights"))} />
+          <Route path="/usage" lazy={lazyDefault(() => import("@/pages/Usage"))} />
           <Route path="/library" lazy={lazyDefault(() => import("@/pages/Library"))} />
           <Route path="/create-room" lazy={lazyDefault(() => import("../pages/rooms/CreateRoom"))} />
           <Route path="/settings" lazy={lazyDefault(() => import("../pages/auth/Settings"))} />

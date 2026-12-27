@@ -1,25 +1,29 @@
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { Check, Laptop, Moon, Sun } from 'lucide-react';
+import { Link, useNavigate } from 'react-router-dom';
+import { ArrowUpRight, Check, Laptop, Moon, Sun } from 'lucide-react';
 import { toast } from 'sonner';
 import { getApiErrorMessage } from '@/api/client';
 
-import { useCurrentUserQuery, useDeleteAccountMutation, useUpdatePasswordMutation, useUpdateProfileMutation, type UpdatePasswordInput } from '@/api';
+import { useAccountUsageQuery, useCurrentUserQuery, useDeleteAccountMutation, useUpdatePasswordMutation, useUpdateProfileMutation, type UpdatePasswordInput } from '@/api';
 import { useToastPosition, type ToastPosition } from '@/hooks/use-toast-position';
 import { cn } from '@/lib/utils';
 import { buildProfileUpdate, isEmailChange } from '@/lib/profile-update';
+import { formatMonthlyPrice, formatResetCountdown, getQuotaIndicatorClass } from '@/lib/usage-calculator';
 import { useTheme } from '@/components/theme/theme-provider';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Progress } from '@/components/ui/progress';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from '@/components/ui/alert-dialog';
 
-type Section = 'account' | 'security' | 'appearance';
+type Section = 'account' | 'usage' | 'security' | 'appearance';
 type ProfileErrors = { username?: string; email?: string; profilePassword?: string };
 type PasswordErrors = { currentPassword?: string; newPassword?: string; confirmPassword?: string };
 
 const sections: { id: Section; label: string }[] = [
   { id: 'account', label: 'Account' },
+  { id: 'usage', label: 'Plan & Usage' },
   { id: 'security', label: 'Security' },
   { id: 'appearance', label: 'Appearance' },
 ];
@@ -31,6 +35,10 @@ const toastPositions: { value: ToastPosition; label: string }[] = [
 export function SettingsForm() {
   const [section, setSection] = useState<Section>('account');
   const { data: userData, isLoading } = useCurrentUserQuery();
+  const { data: usageData, isLoading: isUsageLoading } = useAccountUsageQuery('30d', {
+    enabled: section === 'usage' && Boolean(userData?.user._id),
+  });
+  const usage = usageData?.usage;
   const updateProfile = useUpdateProfileMutation();
   const updatePassword = useUpdatePasswordMutation();
   const deleteAccount = useDeleteAccountMutation();
@@ -119,6 +127,87 @@ export function SettingsForm() {
             <Button type="submit" disabled={!hasProfileChanges || updateProfile.isPending}>{updateProfile.isPending ? 'Saving…' : 'Save changes'}</Button>
           </>}</div>
         </form>
+      </SettingsSection>}
+
+      {section === 'usage' && <SettingsSection title="Plan & Usage" description="Review your current plan limits, room allowance, and rolling AI usage.">
+        <div className="space-y-6">
+          {isUsageLoading || !usage ? (
+            <div className="h-44 animate-pulse rounded-lg bg-muted" />
+          ) : (
+            <>
+              <div className="grid gap-5 md:grid-cols-[220px_1fr]">
+                <FieldCopy title="Current plan" description="Billing & self-serve upgrades are coming soon." />
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/20 p-4">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="text-base font-semibold">{usage.plan.name}</span>
+                      <Badge variant="secondary">
+                        {usage.plan.priceMonthlyCents !== null && usage.plan.priceMonthlyCents > 0
+                          ? `${formatMonthlyPrice(usage.plan.priceMonthlyCents)}/mo`
+                          : formatMonthlyPrice(usage.plan.priceMonthlyCents)}
+                      </Badge>
+                    </div>
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      {usage.plan.tagline} · {formatResetCountdown(usage.billingWindow.daysRemaining)}
+                    </p>
+                  </div>
+                  <Button asChild size="sm" variant="outline" className="gap-1.5">
+                    <Link to="/usage">
+                      Open Usage Dashboard
+                      <ArrowUpRight className="size-3.5" />
+                    </Link>
+                  </Button>
+                </div>
+              </div>
+
+              <div className="grid gap-5 border-t pt-6 md:grid-cols-[220px_1fr]">
+                <FieldCopy title="Active limits" description="Live allowance across rooms, AI insights, and rolling AI credits." />
+                <div className="space-y-4">
+                  {[
+                    {
+                      label: 'Rooms (monthly cycle)',
+                      used: usage.quotas.rooms.used,
+                      limit: usage.quotas.rooms.limit,
+                      unlimited: usage.quotas.rooms.unlimited,
+                      percent: usage.quotas.rooms.percentUsed,
+                      status: usage.quotas.rooms.status,
+                    },
+                    {
+                      label: 'AI Insight creations (monthly cycle)',
+                      used: usage.quotas.aiInsights.used,
+                      limit: usage.quotas.aiInsights.limit,
+                      unlimited: usage.quotas.aiInsights.unlimited,
+                      percent: usage.quotas.aiInsights.percentUsed,
+                      status: usage.quotas.aiInsights.status,
+                    },
+                    {
+                      label: `AI feature credits (${usage.aiWindow.days}-day rolling window)`,
+                      used: usage.quotas.aiCredits.used,
+                      limit: usage.quotas.aiCredits.limit,
+                      unlimited: usage.quotas.aiCredits.unlimited,
+                      percent: usage.quotas.aiCredits.percentUsed,
+                      status: usage.quotas.aiCredits.status,
+                    },
+                  ].map((row) => (
+                    <div key={row.label} className="space-y-1.5">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-medium">{row.label}</span>
+                        <span className="text-muted-foreground tabular-nums">
+                          {row.unlimited ? `${row.used} / Unlimited` : `${row.used} / ${row.limit}`}
+                        </span>
+                      </div>
+                      <Progress
+                        value={row.unlimited ? 12 : row.percent}
+                        className="h-2"
+                        indicatorClassName={getQuotaIndicatorClass(row.status)}
+                      />
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </>
+          )}
+        </div>
       </SettingsSection>}
 
       {section === 'security' && <>

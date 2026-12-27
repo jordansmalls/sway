@@ -3,7 +3,7 @@ import mongoose, { Schema, type Types } from "mongoose";
 export const RECAP_THEME_VARIANTS = ["yellow", "periwinkle", "vermilion", "lime"] as const;
 export type RecapThemeVariant = (typeof RECAP_THEME_VARIANTS)[number];
 
-export type RecapAiStatus = "pending" | "ready" | "failed" | "disabled";
+export type RecapAiStatus = "pending" | "ready" | "failed" | "disabled" | "limit_reached";
 
 export interface RecapTrackSummary {
     spotifyTrackId: string;
@@ -117,7 +117,7 @@ const roomRecapSchema = new Schema<RoomRecapRecord>(
         },
         aiStatus: {
             type: String,
-            enum: ["pending", "ready", "failed", "disabled"],
+            enum: ["pending", "ready", "failed", "disabled", "limit_reached"],
             default: "disabled",
         },
         aiInsight: {

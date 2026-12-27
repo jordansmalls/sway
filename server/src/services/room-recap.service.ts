@@ -17,6 +17,7 @@ import RoomRecap, {
 } from "../models/room-recap.model";
 import Vote from "../models/vote.model";
 import { generateRecapAiInsight, isRecapAiConfigured } from "./recap-ai.service";
+import { checkAiFeatureAllowance, recordUsageEvent } from "./usage.service";
 
 const PEAK_WINDOW_MS = 10 * 60_000;
 const MIN_PEAK_ACTIVITY = 3;
@@ -547,9 +548,12 @@ function scheduleRecapAiGeneration(roomIdKey: string) {
     inFlightAiRooms.add(roomIdKey);
 
     void (async () => {
+        let roomCreatorId: Types.ObjectId | null = null;
+        let roomNameForUsage: string | null = null;
+        let planAtEvent: "free" | "pro" | "studio" = "free";
         try {
             const [room, recap, requests] = await Promise.all([
-                Room.findById(roomIdKey).select("roomName roomDescription createdAt endedAt updatedAt").lean(),
+                Room.findById(roomIdKey).select("roomName roomDescription roomCreator createdAt endedAt updatedAt").lean(),
                 RoomRecap.findOne({ roomId: roomIdKey }).lean(),
                 Request.find({ roomId: roomIdKey })
                     .select("status votes playedAt createdAt track.title track.artist")
@@ -557,6 +561,38 @@ function scheduleRecapAiGeneration(roomIdKey: string) {
             ]);
 
             if (!room || !recap || recap.aiStatus !== "pending") return;
+
+            roomCreatorId = room.roomCreator;
+            roomNameForUsage = room.roomName;
+
+            const allowance = await checkAiFeatureAllowance(room.roomCreator, "recap_ai_insight");
+            planAtEvent = allowance.plan;
+
+            if (!allowance.allowed) {
+                await RoomRecap.updateOne(
+                    { roomId: room._id },
+                    {
+                        $set: {
+                            aiStatus: "limit_reached",
+                            aiError: allowance.reason ?? "AI usage limit reached for your plan.",
+                        },
+                    },
+                );
+                await recordUsageEvent({
+                    userId: room.roomCreator,
+                    type: "ai_recap_insight",
+                    category: "ai",
+                    credits: 0,
+                    resourceId: String(room._id),
+                    resourceLabel: room.roomName,
+                    status: "blocked",
+                    planAtEvent: allowance.plan,
+                    metadata: { reason: allowance.reason },
+                }).catch((usageErr) => {
+                    logger.warn({ err: usageErr, roomId: roomIdKey }, "Failed to record blocked recap AI usage event");
+                });
+                return;
+            }
 
             const playedTracks = requests
                 .filter((r) => isPlayedStatus(r.status))
@@ -582,7 +618,7 @@ function scheduleRecapAiGeneration(roomIdKey: string) {
                     votes: safeVotes(r.votes),
                 }));
 
-            const { insight, model } = await generateRecapAiInsight({
+            const { insight, model, usage } = await generateRecapAiInsight({
                 roomName: room.roomName,
                 roomDescription: room.roomDescription,
                 durationMinutes: recap.stats.durationMinutes,
@@ -617,6 +653,25 @@ function scheduleRecapAiGeneration(roomIdKey: string) {
                     $set: updateSet,
                 },
             );
+
+            await recordUsageEvent({
+                userId: room.roomCreator,
+                type: "ai_recap_insight",
+                category: "ai",
+                credits: allowance.creditsRequired,
+                tokens: {
+                    input: usage.inputTokens,
+                    output: usage.outputTokens,
+                    total: usage.totalTokens,
+                },
+                model,
+                resourceId: String(room._id),
+                resourceLabel: room.roomName,
+                status: "completed",
+                planAtEvent: allowance.plan,
+            }).catch((usageErr) => {
+                logger.warn({ err: usageErr, roomId: roomIdKey }, "Failed to record completed recap AI usage event");
+            });
         } catch (err) {
             const message = err instanceof Error ? err.message.slice(0, 300) : "Recap AI generation failed.";
             logger.warn({ err, roomId: roomIdKey }, "Room recap AI generation failed");
@@ -631,6 +686,21 @@ function scheduleRecapAiGeneration(roomIdKey: string) {
             ).catch((updateErr) => {
                 logger.warn({ err: updateErr, roomId: roomIdKey }, "Failed to persist room recap AI failure state");
             });
+            if (roomCreatorId) {
+                await recordUsageEvent({
+                    userId: roomCreatorId,
+                    type: "ai_recap_insight",
+                    category: "ai",
+                    credits: 0,
+                    resourceId: roomIdKey,
+                    resourceLabel: roomNameForUsage,
+                    status: "failed",
+                    planAtEvent,
+                    metadata: { error: message },
+                }).catch((usageErr) => {
+                    logger.warn({ err: usageErr, roomId: roomIdKey }, "Failed to record failed recap AI usage event");
+                });
+            }
         } finally {
             inFlightAiRooms.delete(roomIdKey);
         }
@@ -688,6 +758,27 @@ export async function ensureRoomRecap(roomId: Types.ObjectId | string): Promise<
 
 export async function triggerRoomRecapGeneration(roomId: Types.ObjectId | string): Promise<RoomRecapRecord | null> {
     return ensureRoomRecap(roomId);
+}
+
+export async function requestRoomRecapAiInsight(
+    roomId: Types.ObjectId | string,
+): Promise<RoomRecapRecord | null> {
+    const recap = await ensureRoomRecap(roomId);
+    if (!recap) return null;
+    if (recap.aiStatus === "ready" || recap.aiStatus === "pending") {
+        return recap;
+    }
+
+    const updated = await RoomRecap.findOneAndUpdate(
+        { roomId: recap.roomId },
+        { $set: { aiStatus: "pending", aiError: null } },
+        { returnDocument: "after" },
+    ).lean();
+
+    if (updated) {
+        scheduleRecapAiGeneration(String(updated.roomId));
+    }
+    return updated;
 }
 
 export function formatRoomRecapResponse(

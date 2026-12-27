@@ -3,10 +3,13 @@ export type ApiMessageResponse = {
   message: string
 }
 
+export type PlanId = "free" | "pro" | "studio"
+
 export type User = {
   _id: string
   username?: string
   email: string
+  plan?: PlanId
   active?: boolean
   hasActiveRoom: boolean
   hasUsername: boolean
@@ -119,7 +122,7 @@ export type RequestsExportItem = {
 }
 
 export type RecapThemeVariant = "yellow" | "periwinkle" | "vermilion" | "lime"
-export type RecapAiStatus = "pending" | "ready" | "failed" | "disabled"
+export type RecapAiStatus = "pending" | "ready" | "failed" | "disabled" | "limit_reached"
 
 export type RecapTrackSummary = {
   spotifyTrackId: string

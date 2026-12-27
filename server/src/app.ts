@@ -20,6 +20,7 @@ import globalRouter from "./routes/global.routes";
 import libraryRouter from "./routes/library.routes";
 import demoRouter from "./demo/demo.routes";
 import tracklistRouter from "./routes/tracklist.routes";
+import usageRouter from "./routes/usage.routes";
 
 export const app = express();
 
@@ -59,6 +60,7 @@ app.use("/api/analytics", analyticsRouter);
 app.use("/api/global", globalRouter);
 app.use("/api/library", libraryRouter);
 app.use("/api/tracklists", tracklistRouter);
+app.use("/api/usage", usageRouter);
 app.use(notFound);
 
 app.use(errorHandler);

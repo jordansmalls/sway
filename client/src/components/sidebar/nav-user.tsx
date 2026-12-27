@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import {
   ChevronsUpDown,
+  Gauge,
   Sun,
   LogOut,
   Moon,
@@ -45,7 +46,7 @@ type NavUserInfo = {
   name?: string;
   email?: string;
   avatar?: string;
-  plan?: 'free' | 'starter';
+  plan?: 'free' | 'pro' | 'studio';
 } | null;
 
 export function NavUser({
@@ -63,7 +64,12 @@ export function NavUser({
   const { setTheme } = useTheme();
   const displayName = user?.username || user?.name || 'User';
   const displayEmail = user?.email || '';
-  const displayPlan = user?.plan === 'starter' ? 'Starter' : 'Free';
+  const displayPlan =
+    user?.plan === 'studio'
+      ? 'Studio'
+      : user?.plan === 'pro'
+        ? 'Pro'
+        : 'Free';
   const initials =
     displayName
       .split(/\s+/)
@@ -186,6 +192,10 @@ export function NavUser({
             </DropdownMenuLabel>
             <DropdownMenuSeparator />
             <DropdownMenuGroup>
+              <DropdownMenuItem onClick={() => navigate('/usage')}>
+                <Gauge className="text-amber-500 dark:text-icon-gold" />
+                Usage &amp; Plan
+              </DropdownMenuItem>
               <DropdownMenuItem disabled>
                 Upgrade to Pro
                 <DropdownMenuShortcut className="tracking-tight">

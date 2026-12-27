@@ -8,6 +8,7 @@ import {
     endRoom,
     deleteRoom,
     fetchRoomRecap,
+    generateRoomRecapAi,
     fetchRoomDetails,
     fetchRoomQrPng,
     fetchRoomRequests,
@@ -74,6 +75,13 @@ router.delete("/:roomId", protect, djLimiter, deleteRoom);
  * @access  PUBLIC
  */
 router.get("/:roomCode/recap", fetchRoomRecap);
+
+/**
+ * @desc    Generate or retry Room Recap AI Insight
+ * @route   POST /api/rooms/:roomCode/recap/ai
+ * @access  PRIVATE
+ */
+router.post("/:roomCode/recap/ai", protect, djLimiter, generateRoomRecapAi);
 
 /**
  * @desc    Fetch a Room's QR code as a PNG image

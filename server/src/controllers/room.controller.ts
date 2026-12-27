@@ -13,8 +13,15 @@ import { withQueueAdmission } from "../services/guest-votes";
 import {
     ensureRoomRecap,
     formatRoomRecapResponse,
+    requestRoomRecapAiInsight,
     triggerRoomRecapGeneration,
 } from "../services/room-recap.service";
+import { isRecapAiConfigured } from "../services/recap-ai.service";
+import {
+    checkAiFeatureAllowance,
+    checkRoomCreationAllowance,
+    recordUsageEvent,
+} from "../services/usage.service";
 import { clearRoomPresence, getLiveGuestCount } from "../services/room-presence";
 import { trackEvent } from "../config/logger";
 import type { NextFunction, Request as ExpressRequest, Response } from "express";
@@ -153,6 +160,34 @@ export const createRoom = async (req: ExpressRequest, res: Response) => {
             return invalidAllowExplicit(res);
         }
 
+        const roomAllowance = await checkRoomCreationAllowance(req.user!._id);
+        if (!roomAllowance.allowed) {
+            // Preserve 409 semantics if the DJ also already has an active room open.
+            const alreadyActive = await Room.exists({ roomCreator: req.user!._id, active: true });
+            if (alreadyActive) {
+                return res.status(409).json({
+                    success: false,
+                    error: "Conflict: user has active room",
+                    message: "You already have an active room.",
+                });
+            }
+            return res.status(403).json({
+                success: false,
+                code: "ROOM_LIMIT_REACHED",
+                error: "Plan limit reached: room quota exceeded",
+                message:
+                    roomAllowance.message ??
+                    "You've reached your room limit for this billing cycle.",
+                usage: {
+                    used: roomAllowance.used,
+                    limit: roomAllowance.limit,
+                    remaining: roomAllowance.remaining,
+                    plan: roomAllowance.plan,
+                    resetAt: roomAllowance.resetAt,
+                },
+            });
+        }
+
         // generate room code to use during room creation
         const roomCode = await getUniqueRoomCode();
 
@@ -171,6 +206,18 @@ export const createRoom = async (req: ExpressRequest, res: Response) => {
 
         //  generate room QR code
         await Room.generateRoomQr(newRoom._id);
+        await recordUsageEvent({
+            userId: req.user!._id,
+            type: "room_created",
+            category: "rooms",
+            credits: 0,
+            resourceId: String(newRoom._id),
+            resourceLabel: newRoom.roomName,
+            status: "completed",
+            planAtEvent: roomAllowance.plan,
+        }).catch((usageErr) => {
+            req.log.warn({ err: usageErr, roomId: String(newRoom._id) }, "Failed to record room_created usage event");
+        });
         trackEvent(
             "room_created",
             { allowExplicit: newRoom.allowExplicit },
@@ -617,6 +664,106 @@ export const fetchRoomRecap = async (req: ExpressRequest<{ roomCode: string }>, 
             success: false,
             error: "Internal Server Error",
             message: "We're having trouble loading this room's recap, please try again soon.",
+        });
+    }
+};
+
+/**
+ * @desc    Generate or retry AI insight for an ended room recap (enforces account AI quota)
+ * @route   POST /api/rooms/:roomCode/recap/ai
+ * @access  PRIVATE
+ */
+export const generateRoomRecapAi = async (req: ExpressRequest<{ roomCode: string }>, res: Response) => {
+    const roomCode = req.params.roomCode?.trim().toUpperCase();
+
+    if (!roomCode) {
+        return res.status(400).json({
+            success: false,
+            error: "Invalid Credentials: room code missing",
+            message: "Room code is required.",
+        });
+    }
+
+    try {
+        const room = await Room.findOne({ roomCode }).lean();
+
+        if (!room) {
+            return res.status(404).json({
+                success: false,
+                error: "Resource not found",
+                message: "Room not found.",
+            });
+        }
+
+        if (room.roomCreator.toString() !== req.user!._id.toString()) {
+            return res.status(403).json({
+                success: false,
+                error: "Forbidden: not authorized",
+                message: "Only the room host can generate AI insights for this recap.",
+            });
+        }
+
+        if (room.active) {
+            return res.status(409).json({
+                success: false,
+                error: "Conflict: room still active",
+                message: "End this room first to generate its AI recap insight.",
+            });
+        }
+
+        if (!isRecapAiConfigured()) {
+            return res.status(503).json({
+                success: false,
+                error: "Service Unavailable: AI not configured",
+                message: "AI recap insights are not currently configured on this server.",
+            });
+        }
+
+        const existingRecap = await RoomRecap.findOne({ roomId: room._id }).lean();
+        if (existingRecap?.aiStatus === "ready") {
+            const dj = await User.findById(room.roomCreator).select("username").lean();
+            return res.status(200).json({
+                success: true,
+                recap: formatRoomRecapResponse(room, existingRecap, dj?.username ?? null),
+            });
+        }
+
+        const allowance = await checkAiFeatureAllowance(req.user!._id, "recap_ai_insight");
+        if (!allowance.allowed) {
+            return res.status(403).json({
+                success: false,
+                code: "AI_LIMIT_REACHED",
+                error: "Plan limit reached: AI allowance exceeded",
+                message:
+                    allowance.reason ??
+                    "You've reached your AI insight usage limit for the current window.",
+                usage: allowance,
+            });
+        }
+
+        const [recap, dj] = await Promise.all([
+            requestRoomRecapAiInsight(room._id),
+            User.findById(room.roomCreator).select("username").lean(),
+        ]);
+
+        if (!recap) {
+            return res.status(404).json({
+                success: false,
+                error: "Resource not found",
+                message: "Room not found.",
+            });
+        }
+
+        return res.status(202).json({
+            success: true,
+            recap: formatRoomRecapResponse(room, recap, dj?.username ?? null),
+        });
+    } catch (err) {
+        req.log.error({ err }, "There was an error triggering room recap AI generation");
+        return res.status(500).json({
+            success: false,
+            error: "Internal Server Error",
+            message: "We're having trouble generating your AI recap insight right now.",
         });
     }
 };

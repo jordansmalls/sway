@@ -12,6 +12,7 @@ import type {
   RoomRecap,
 } from "@/api/types"
 import { userKeys } from "@/api/users"
+import { usageKeys } from "@/api/usage"
 
 type CreateRoomResponse = {
   success: true
@@ -212,6 +213,13 @@ export async function getRoomRecap(roomCode: string) {
   return data
 }
 
+export async function generateRoomRecapAi(roomCode: string) {
+  const { data } = await apiClient.post<RoomRecapResponse>(
+    `/api/rooms/${encodeURIComponent(roomCode)}/recap/ai`
+  )
+  return data
+}
+
 export function useCreateRoomMutation() {
   const queryClient = useQueryClient()
 
@@ -221,6 +229,7 @@ export function useCreateRoomMutation() {
       queryClient.invalidateQueries({ queryKey: analyticsKeys.all })
       queryClient.invalidateQueries({ queryKey: roomKeys.all })
       queryClient.invalidateQueries({ queryKey: userKeys.all })
+      queryClient.invalidateQueries({ queryKey: usageKeys.all })
     },
   })
 }
@@ -260,6 +269,7 @@ export function useEndRoomMutation() {
       queryClient.invalidateQueries({ queryKey: roomKeys.all })
       queryClient.invalidateQueries({ queryKey: userKeys.all })
       queryClient.invalidateQueries({ queryKey: tracklistKeys.rooms() })
+      queryClient.invalidateQueries({ queryKey: usageKeys.all })
     },
   })
 }
@@ -274,6 +284,19 @@ export function useDeleteRoomMutation() {
       queryClient.invalidateQueries({ queryKey: roomKeys.all })
       queryClient.invalidateQueries({ queryKey: userKeys.all })
       queryClient.invalidateQueries({ queryKey: tracklistKeys.rooms() })
+      queryClient.invalidateQueries({ queryKey: usageKeys.all })
+    },
+  })
+}
+
+export function useGenerateRoomRecapAiMutation() {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: generateRoomRecapAi,
+    onSuccess: (_data, roomCode) => {
+      queryClient.invalidateQueries({ queryKey: roomKeys.recap(roomCode) })
+      queryClient.invalidateQueries({ queryKey: usageKeys.all })
     },
   })
 }

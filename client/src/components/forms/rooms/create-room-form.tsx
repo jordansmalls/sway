@@ -20,8 +20,11 @@ import { Textarea } from '../../ui/textarea';
 import { toast } from 'sonner';
 import { useState } from 'react';
 import { useCreateRoomMutation } from '@/api/rooms';
+import { useAccountUsageQuery } from '@/api/usage';
 import { Link, useNavigate } from 'react-router-dom';
 import { getApiErrorMessage } from '@/api/client';
+import { Progress } from '@/components/ui/progress';
+import { getQuotaIndicatorClass } from '@/lib/usage-calculator';
 
 export function CreateRoomForm({
   className,
@@ -32,6 +35,10 @@ export function CreateRoomForm({
   const [allowExplicit, setAllowExplicit] = useState(true);
 
   const createRoom = useCreateRoomMutation();
+  const usageQuery = useAccountUsageQuery('30d');
+  const roomQuota = usageQuery.data?.usage.quotas.rooms;
+  const planName = usageQuery.data?.usage.plan.name ?? 'Free';
+  const roomLimitReached = Boolean(roomQuota && !roomQuota.unlimited && roomQuota.status === 'exceeded');
   const navigate = useNavigate();
 
   const handleCreateRoom = async (e: React.FormEvent) => {
@@ -108,9 +115,53 @@ export function CreateRoomForm({
                   onCheckedChange={setAllowExplicit}
                 />
               </Field>
+              {roomQuota ? (
+                <div className="space-y-2 rounded-lg border bg-muted/25 p-3">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-medium">
+                      {planName} plan room allowance
+                    </span>
+                    <span className="text-muted-foreground tabular-nums">
+                      {roomQuota.unlimited
+                        ? `${roomQuota.used} created · Unlimited`
+                        : `${roomQuota.used} / ${roomQuota.limit} used this cycle`}
+                    </span>
+                  </div>
+                  {!roomQuota.unlimited ? (
+                    <Progress
+                      value={roomQuota.percentUsed}
+                      className="h-1.5"
+                      indicatorClassName={getQuotaIndicatorClass(roomQuota.status)}
+                    />
+                  ) : null}
+                  {roomLimitReached ? (
+                    <p className="text-xs text-destructive">
+                      You&apos;ve reached your {planName} plan room limit for this cycle.{' '}
+                      <Link to="/usage" className="underline underline-offset-2">
+                        View usage &amp; limits
+                      </Link>
+                    </p>
+                  ) : (
+                    <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+                      <span>
+                        {roomQuota.unlimited
+                          ? 'Create as many rooms as you need.'
+                          : `${roomQuota.remaining} room${roomQuota.remaining === 1 ? '' : 's'} remaining this cycle`}
+                      </span>
+                      <Link to="/usage" className="underline underline-offset-2 hover:text-foreground">
+                        Usage
+                      </Link>
+                    </div>
+                  )}
+                </div>
+              ) : null}
               <Field>
-                <Button type="submit" disabled={createRoom.isPending}>
-                  {createRoom.isPending ? 'Creating...' : 'Create'}
+                <Button type="submit" disabled={createRoom.isPending || roomLimitReached}>
+                  {createRoom.isPending
+                    ? 'Creating...'
+                    : roomLimitReached
+                      ? 'Room limit reached'
+                      : 'Create'}
                 </Button>
                 <FieldDescription className="text-center">
                   The room name and description will be visible to everyone who

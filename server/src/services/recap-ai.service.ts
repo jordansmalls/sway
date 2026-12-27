@@ -27,9 +27,16 @@ export interface GenerateRecapAiOptions {
     timeoutMs?: number;
 }
 
+export interface RecapAiTokenUsage {
+    inputTokens: number;
+    outputTokens: number;
+    totalTokens: number;
+}
+
 export interface GenerateRecapAiResult {
     insight: RoomRecapAiInsight;
     model: string;
+    usage: RecapAiTokenUsage;
 }
 
 const RECAP_INSIGHT_SCHEMA = {
@@ -144,6 +151,23 @@ function extractResponseText(data: unknown): string | null {
     }
 
     return null;
+}
+
+function extractTokenUsage(data: unknown): RecapAiTokenUsage {
+    if (!data || typeof data !== "object") {
+        return { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
+    }
+    const usageRaw = (data as Record<string, unknown>).usage;
+    if (!usageRaw || typeof usageRaw !== "object") {
+        return { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
+    }
+    const u = usageRaw as Record<string, unknown>;
+    const toNonNegInt = (value: unknown) =>
+        typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.round(value) : 0;
+    const inputTokens = toNonNegInt(u.input_tokens ?? u.prompt_tokens);
+    const outputTokens = toNonNegInt(u.output_tokens ?? u.completion_tokens);
+    const totalTokens = toNonNegInt(u.total_tokens) || inputTokens + outputTokens;
+    return { inputTokens, outputTokens, totalTokens };
 }
 
 function validateInsight(raw: unknown): RoomRecapAiInsight {
@@ -290,5 +314,6 @@ export async function generateRecapAiInsight(
     return {
         insight: validateInsight(parsed),
         model: resolvedModel,
+        usage: extractTokenUsage(data),
     };
 }

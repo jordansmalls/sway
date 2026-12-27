@@ -1,6 +1,7 @@
 import mongoose from "mongoose";
 import bcrypt from "bcryptjs";
 import { emailTokenSchema } from "./email-token.schema";
+import { BILLING_PROVIDERS, BILLING_STATUSES, PLAN_IDS } from "../config/plans";
 
 const userSchema = new mongoose.Schema(
     {
@@ -64,6 +65,47 @@ const userSchema = new mongoose.Schema(
         admin: {
             type: Boolean,
             default: false,
+        },
+        plan: {
+            type: String,
+            enum: PLAN_IDS,
+            default: "free",
+        },
+        billing: {
+            status: {
+                type: String,
+                enum: BILLING_STATUSES,
+                default: "active",
+            },
+            provider: {
+                type: String,
+                enum: BILLING_PROVIDERS,
+                default: "none",
+            },
+            customerId: {
+                type: String,
+                default: null,
+            },
+            subscriptionId: {
+                type: String,
+                default: null,
+            },
+            priceId: {
+                type: String,
+                default: null,
+            },
+            currentPeriodStart: {
+                type: Date,
+                default: null,
+            },
+            currentPeriodEnd: {
+                type: Date,
+                default: null,
+            },
+            cancelAtPeriodEnd: {
+                type: Boolean,
+                default: false,
+            },
         },
     },
     {

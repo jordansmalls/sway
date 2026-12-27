@@ -76,6 +76,7 @@ export const createUserAccount = async (req: Request, res: Response) => {
             user: {
                 _id: user._id,
                 email: user.email,
+                plan: user.plan ?? "free",
                 hasActiveRoom: await userHasActiveRoom(user._id),
                 hasUsername: user.hasUsername,
                 createdAt: user.createdAt,
@@ -181,6 +182,7 @@ export const createUsername = async (req: Request, res: Response) => {
                 _id: user._id,
                 username: updatedUser.username,
                 email: updatedUser.email,
+                plan: updatedUser.plan ?? "free",
                 hasActiveRoom: await userHasActiveRoom(updatedUser._id),
                 hasUsername: updatedUser.hasUsername,
                 createdAt: updatedUser.createdAt,
@@ -321,6 +323,7 @@ export const loginUserAccount = async (req: Request, res: Response) => {
                     _id: user._id,
                     username: user.username,
                     email: user.email,
+                    plan: user.plan ?? "free",
                     hasActiveRoom: await userHasActiveRoom(user._id),
                     hasUsername: user.hasUsername,
                     createdAt: user.createdAt,
