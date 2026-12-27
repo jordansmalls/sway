@@ -9,6 +9,7 @@ export type BillingProvider = (typeof BILLING_PROVIDERS)[number];
 
 export const AI_FEATURE_KEYS = [
     "recap_ai_insight",
+    "deep_weekly_insight",
     "ai_setlist_builder",
     "ai_crowd_pulse",
 ] as const;
@@ -58,6 +59,15 @@ export const AI_FEATURE_CATALOG: Record<AiFeatureKey, AiFeatureDefinition> = {
         estimatedTokensPerRun: 1200,
         status: "live",
     },
+    deep_weekly_insight: {
+        key: "deep_weekly_insight",
+        label: "Weekly Deep Insights Dossier",
+        description:
+            "AI-synthesized weekly DJ briefing covering booth habits, set energy arcs, crowd psychology, crate gaps, and a client booking pitch.",
+        creditsPerRun: 15,
+        estimatedTokensPerRun: 2200,
+        status: "live",
+    },
     ai_setlist_builder: {
         key: "ai_setlist_builder",
         label: "AI Setlist Suggestions",
@@ -97,7 +107,7 @@ export const PLAN_CATALOG: Record<PlanId, PlanDefinition> = {
         },
         highlights: [
             "Up to 5 rooms per monthly cycle",
-            "3 AI room recap insights per month",
+            "3 AI insights per month (recaps & weekly dossiers)",
             "30 AI credits per 7-day rolling window",
             "Live crowd queue, voting & tracklist exports",
         ],
@@ -118,7 +128,7 @@ export const PLAN_CATALOG: Record<PlanId, PlanDefinition> = {
         },
         highlights: [
             "Up to 30 rooms per monthly cycle",
-            "25 AI room recap insights per month",
+            "25 AI insights per month (recaps & weekly dossiers)",
             "250 AI credits per 7-day rolling window",
             "Priority access to upcoming AI booth tools",
         ],
@@ -139,7 +149,7 @@ export const PLAN_CATALOG: Record<PlanId, PlanDefinition> = {
         },
         highlights: [
             "Unlimited rooms every billing cycle",
-            "100 AI room recap insights per month",
+            "100 AI insights per month (recaps & weekly dossiers)",
             "1,000 AI credits per 7-day rolling window",
             "Full AI suite headroom for multi-night schedules",
         ],

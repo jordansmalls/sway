@@ -4,6 +4,7 @@ import { PLAN_IDS, type PlanId } from "../config/plans";
 export const USAGE_EVENT_TYPES = [
     "room_created",
     "ai_recap_insight",
+    "ai_deep_weekly_insight",
     "ai_setlist_builder",
     "ai_crowd_pulse",
 ] as const;

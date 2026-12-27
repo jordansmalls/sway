@@ -156,6 +156,42 @@ describe("usage-calculator", () => {
     expect(studioWorkload.recommendedPlanId).toBe("studio")
   })
 
+  test("accounts for Weekly Deep Insights credits, tokens, and monthly insight cap", () => {
+    const withDeepFeature: AiFeatureAllowanceItem[] = [
+      ...features,
+      {
+        key: "deep_weekly_insight",
+        label: "Weekly Deep Insights Dossier",
+        description: "Weekly briefing",
+        creditsPerRun: 15,
+        estimatedTokensPerRun: 2200,
+        status: "live",
+        runsUsedInWindow: 0,
+        creditsUsedInWindow: 0,
+        remainingRunsInWindow: 1,
+      },
+    ]
+
+    const estimate = calculateWindowEstimate(
+      {
+        plannedInsights: 1,
+        plannedDeepInsights: 1,
+        plannedSetlists: 1,
+        plannedCrowdBreakdowns: 0,
+        plannedRoomsMonthly: 4,
+      },
+      withDeepFeature,
+      30,
+      30,
+      plans
+    )
+
+    expect(estimate.totalCreditsNeeded).toBe(30)
+    expect(estimate.estimatedTokens).toBe(4100)
+    expect(estimate.fitsCurrentWindow).toBe(true)
+    expect(estimate.recommendedPlanId).toBe("free")
+  })
+
   test("formats prices, reset countdowns, refresh hours, and event labels", () => {
     expect(formatMonthlyPrice(null)).toBe("Pricing TBA")
     expect(formatMonthlyPrice(0)).toBe("Free")
@@ -173,6 +209,7 @@ describe("usage-calculator", () => {
 
     expect(formatUsageEventLabel("room_created")).toBe("Room created")
     expect(formatUsageEventLabel("ai_recap_insight")).toBe("AI recap insight")
+    expect(formatUsageEventLabel("ai_deep_weekly_insight")).toBe("Weekly deep insights")
     expect(getQuotaIndicatorClass("exceeded")).toBe("bg-destructive")
     expect(getQuotaIndicatorClass("warning")).toBe("bg-amber-500")
 

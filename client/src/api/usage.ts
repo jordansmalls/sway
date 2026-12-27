@@ -7,11 +7,13 @@ export type UsageChartRange = "7d" | "14d" | "30d"
 export type QuotaStatus = "ok" | "warning" | "exceeded"
 export type AiFeatureKey =
   | "recap_ai_insight"
+  | "deep_weekly_insight"
   | "ai_setlist_builder"
   | "ai_crowd_pulse"
 export type UsageEventType =
   | "room_created"
   | "ai_recap_insight"
+  | "ai_deep_weekly_insight"
   | "ai_setlist_builder"
   | "ai_crowd_pulse"
 export type UsageEventStatus = "completed" | "blocked" | "failed"

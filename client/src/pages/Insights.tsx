@@ -1,11 +1,14 @@
 import { useState } from "react"
+import { useSearchParams } from "react-router-dom"
 import {
+  BarChart3,
   CalendarDays,
   CheckCheck,
   CheckCircle2,
   Download,
   FileDown,
   ListOrdered,
+  Sparkles,
   Upload,
 } from "lucide-react"
 import { Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, XAxis } from "recharts"
@@ -21,6 +24,7 @@ import {
 } from "@/api/analytics"
 import { useLibraryTrendsQuery } from "@/api/library"
 import { TracklistExportDropdown } from "@/components/dropdowns/tracklist-export-dropdown"
+import { DeepInsightsStudio } from "@/components/insights/deep-insights-studio"
 import { LibraryImportDialog } from "@/components/library/library-import-dialog"
 import { LibraryTrendsSection } from "@/components/library/library-trends-section"
 import { Button } from "@/components/ui/button"
@@ -339,7 +343,22 @@ function SongsTable({
 export default function Insights() {
   const user = useCurrentUser()
   const userId = user?._id ?? ""
+  const [searchParams, setSearchParams] = useSearchParams()
+  const activeView: "deep" | "live" =
+    searchParams.get("view") === "live" ? "live" : "deep"
   const [importDialogOpen, setImportDialogOpen] = useState(false)
+
+  const setActiveView = (view: "deep" | "live") => {
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev)
+        if (view === "deep") next.delete("view")
+        else next.set("view", "live")
+        return next
+      },
+      { replace: true }
+    )
+  }
   const summaryQuery = useAnalyticsSummaryQuery(userId)
   const attendanceQuery = useAttendanceAnalyticsQuery(userId)
   const inactiveRoomsQuery = useInactiveRoomsQuery(userId)
@@ -460,19 +479,43 @@ export default function Insights() {
             <SidebarTrigger className="-ml-2" />
             <div className="flex items-center gap-2">
               <FileDown className="size-4 text-pink-500 dark:text-icon-indigo" />
-              <span className="text-sm font-semibold">Insights & Exports</span>
+              <span className="text-sm font-semibold">Insights &amp; Exports</span>
             </div>
           </div>
           {userId ? (
-            <Button
-              size="sm"
-              variant="outline"
-              className="gap-1.5"
-              onClick={() => setImportDialogOpen(true)}
-            >
-              <Upload className="size-3.5" />
-              Import Crates
-            </Button>
+            <div className="flex items-center gap-2">
+              <div className="flex rounded-md border bg-muted/40 p-0.5">
+                <Button
+                  size="sm"
+                  variant={activeView === "deep" ? "secondary" : "ghost"}
+                  className="h-7 gap-1.5 px-2.5 text-xs shadow-none"
+                  onClick={() => setActiveView("deep")}
+                >
+                  <Sparkles className="size-3.5" />
+                  <span className="hidden sm:inline">Deep Insights</span>
+                  <span className="sm:hidden">Deep</span>
+                </Button>
+                <Button
+                  size="sm"
+                  variant={activeView === "live" ? "secondary" : "ghost"}
+                  className="h-7 gap-1.5 px-2.5 text-xs shadow-none"
+                  onClick={() => setActiveView("live")}
+                >
+                  <BarChart3 className="size-3.5" />
+                  <span className="hidden sm:inline">Live Analytics &amp; Exports</span>
+                  <span className="sm:hidden">Live</span>
+                </Button>
+              </div>
+              <Button
+                size="sm"
+                variant="outline"
+                className="hidden gap-1.5 md:inline-flex"
+                onClick={() => setImportDialogOpen(true)}
+              >
+                <Upload className="size-3.5" />
+                Import Crates
+              </Button>
+            </div>
           ) : null}
         </header>
 
@@ -483,6 +526,12 @@ export default function Insights() {
                 Sign in to view your analytics dashboard.
               </CardContent>
             </Card>
+          ) : activeView === "deep" ? (
+            <DeepInsightsStudio
+              userId={userId}
+              username={user?.username}
+              onOpenImport={() => setImportDialogOpen(true)}
+            />
           ) : (
             <>
               {hasError ? (

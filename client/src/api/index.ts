@@ -1,6 +1,7 @@
 export * from "@/api/analytics"
 export * from "@/api/auth"
 export * from "@/api/client"
+export * from "@/api/deep-insights"
 export * from "@/api/exports"
 export * from "@/api/library"
 export * from "@/api/requests"

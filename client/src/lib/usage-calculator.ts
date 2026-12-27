@@ -7,6 +7,7 @@ import type { PlanId } from "@/api/types"
 
 export type WindowWorkloadInput = {
   plannedInsights: number
+  plannedDeepInsights?: number
   plannedSetlists: number
   plannedCrowdBreakdowns: number
   plannedRoomsMonthly: number
@@ -37,19 +38,24 @@ export function calculateWindowEstimate(
     features.find((item) => item.key === key)?.estimatedTokensPerRun ?? fallback
 
   const insights = Math.max(0, Math.round(input.plannedInsights))
+  const deepInsights = Math.max(0, Math.round(input.plannedDeepInsights ?? 0))
   const setlists = Math.max(0, Math.round(input.plannedSetlists))
   const crowd = Math.max(0, Math.round(input.plannedCrowdBreakdowns))
   const roomsMonthly = Math.max(0, Math.round(input.plannedRoomsMonthly))
 
   const totalCreditsNeeded =
     insights * costOf("recap_ai_insight", 10) +
+    deepInsights * costOf("deep_weekly_insight", 15) +
     setlists * costOf("ai_setlist_builder", 5) +
     crowd * costOf("ai_crowd_pulse", 15)
 
   const estimatedTokens =
     insights * tokensOf("recap_ai_insight", 1200) +
+    deepInsights * tokensOf("deep_weekly_insight", 2200) +
     setlists * tokensOf("ai_setlist_builder", 700) +
     crowd * tokensOf("ai_crowd_pulse", 1800)
+
+  const totalInsightRuns = insights + deepInsights
 
   const fitsCurrentWindow =
     currentWindowLimit === null || totalCreditsNeeded <= currentWindowLimit
@@ -80,7 +86,7 @@ export function calculateWindowEstimate(
         roomsMonthly <= plan.limits.roomsPerCycle
       const fitsInsights =
         plan.limits.aiInsightsPerCycle === null ||
-        insights <= plan.limits.aiInsightsPerCycle
+        totalInsightRuns <= plan.limits.aiInsightsPerCycle
       const fitsCredits =
         plan.limits.aiCreditsPerWindow === null ||
         totalCreditsNeeded <= plan.limits.aiCreditsPerWindow
@@ -151,6 +157,8 @@ export function formatUsageEventLabel(type: string): string {
       return "Room created"
     case "ai_recap_insight":
       return "AI recap insight"
+    case "ai_deep_weekly_insight":
+      return "Weekly deep insights"
     case "ai_setlist_builder":
       return "AI setlist suggestions"
     case "ai_crowd_pulse":

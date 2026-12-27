@@ -314,8 +314,9 @@ export default function Usage() {
     "rooms_insights"
   )
 
-  const [plannedInsights, setPlannedInsights] = useState(2)
-  const [plannedSetlists, setPlannedSetlists] = useState(2)
+  const [plannedInsights, setPlannedInsights] = useState(1)
+  const [plannedDeepInsights, setPlannedDeepInsights] = useState(1)
+  const [plannedSetlists, setPlannedSetlists] = useState(1)
   const [plannedCrowdBreakdowns, setPlannedCrowdBreakdowns] = useState(0)
   const [plannedRoomsMonthly, setPlannedRoomsMonthly] = useState(4)
 
@@ -348,6 +349,7 @@ export default function Usage() {
     return calculateWindowEstimate(
       {
         plannedInsights,
+        plannedDeepInsights,
         plannedSetlists,
         plannedCrowdBreakdowns,
         plannedRoomsMonthly,
@@ -359,6 +361,7 @@ export default function Usage() {
     )
   }, [
     plannedCrowdBreakdowns,
+    plannedDeepInsights,
     plannedInsights,
     plannedRoomsMonthly,
     plannedSetlists,
@@ -505,7 +508,7 @@ export default function Usage() {
                         tone="indigo"
                         resetLabel={billingResetCompact}
                         paceMarkerPercent={billingTimeLeftPercent}
-                        subtext="Recap insights"
+                        subtext="Recaps & weekly dossiers"
                       />
                       <DepletingLimitRow
                         label={`AI Credits · ${usage.aiWindow.days}-day`}
@@ -536,7 +539,7 @@ export default function Usage() {
                     </CardTitle>
                     <CardDescription>
                       {chartView === "rooms_insights"
-                        ? "Rooms created and AI recap insights generated per day."
+                        ? "Rooms created and AI insights generated per day."
                         : "AI feature credits consumed per day across your account."}
                     </CardDescription>
                   </div>
@@ -761,6 +764,13 @@ export default function Usage() {
                       value={plannedInsights}
                       max={40}
                       onChange={setPlannedInsights}
+                    />
+                    <StepperRow
+                      label="Weekly Deep Insights"
+                      hint="15 credits · 1x per week in production"
+                      value={plannedDeepInsights}
+                      max={10}
+                      onChange={setPlannedDeepInsights}
                     />
                     <StepperRow
                       label="AI Setlist Suggestions"

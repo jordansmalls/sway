@@ -17,11 +17,19 @@ import {
     requestActivity,
     roomAttendance,
 } from "../controllers/analytics.controller";
+import {
+    generateDeepInsights,
+    getDeepInsights,
+    getDeepInsightsById,
+} from "../controllers/deep-insights.controller";
 
 const router = express.Router();
 
 router.get("/:userId/request-activity", protect, djLimiter, requestActivity);
 router.get("/:userId/attendance", protect, djLimiter, roomAttendance);
+router.get("/:userId/deep-insights", protect, djLimiter, getDeepInsights);
+router.post("/:userId/deep-insights/generate", protect, djLimiter, generateDeepInsights);
+router.get("/:userId/deep-insights/:reportId", protect, djLimiter, getDeepInsightsById);
 
 // The public profile page reads these, so they stay public but rate limited per IP.
 router.use(publicReadLimiter);

@@ -276,14 +276,24 @@ function startOfUtcDay(date: Date): Date {
 
 function featureKeyToEventType(feature: AiFeatureKey): UsageEventType {
     if (feature === "recap_ai_insight") return "ai_recap_insight";
+    if (feature === "deep_weekly_insight") return "ai_deep_weekly_insight";
     return feature;
 }
 
 function eventTypeToFeatureKey(type: UsageEventType): AiFeatureKey | null {
     if (type === "ai_recap_insight") return "recap_ai_insight";
+    if (type === "ai_deep_weekly_insight") return "deep_weekly_insight";
     if (type === "ai_setlist_builder") return "ai_setlist_builder";
     if (type === "ai_crowd_pulse") return "ai_crowd_pulse";
     return null;
+}
+
+function isAiInsightEventType(type: UsageEventType): boolean {
+    return type === "ai_recap_insight" || type === "ai_deep_weekly_insight";
+}
+
+function isAiInsightFeatureKey(feature: AiFeatureKey): boolean {
+    return feature === "recap_ai_insight" || feature === "deep_weekly_insight";
 }
 
 interface CountedUsageEntry {
@@ -532,7 +542,7 @@ export async function checkAiFeatureAllowance(
         collectAiUsageEntries(objectId, aiWindow.start, aiWindow.end),
     ]);
 
-    const insightsUsed = cycleAiEntries.filter((e) => e.type === "ai_recap_insight").length;
+    const insightsUsed = cycleAiEntries.filter((e) => isAiInsightEventType(e.type)).length;
     const insightsLimit = plan.limits.aiInsightsPerCycle;
     const insightsRemaining =
         insightsLimit === null ? null : Math.max(0, insightsLimit - insightsUsed);
@@ -548,7 +558,7 @@ export async function checkAiFeatureAllowance(
         : billingWindow.end;
 
     if (
-        feature === "recap_ai_insight" &&
+        isAiInsightFeatureKey(feature) &&
         insightsLimit !== null &&
         insightsUsed >= insightsLimit
     ) {
@@ -645,7 +655,7 @@ export async function getAccountUsageSummary(
         maxActiveRooms: plan.limits.maxActiveRooms,
     };
 
-    const insightsCount = cycleAiEntries.filter((e) => e.type === "ai_recap_insight").length;
+    const insightsCount = cycleAiEntries.filter((e) => isAiInsightEventType(e.type)).length;
     const aiInsightsQuota = computeQuotaMetric(insightsCount, plan.limits.aiInsightsPerCycle);
 
     const rollingCreditsUsed = rollingAiEntries.reduce((sum, e) => sum + e.credits, 0);
@@ -694,7 +704,7 @@ export async function getAccountUsageSummary(
         let remainingRunsInWindow: number | null = null;
         if (aiCreditsQuota.remaining !== null) {
             const byCredits = Math.floor(aiCreditsQuota.remaining / feature.creditsPerRun);
-            if (feature.key === "recap_ai_insight" && aiInsightsQuota.remaining !== null) {
+            if (isAiInsightFeatureKey(feature.key) && aiInsightsQuota.remaining !== null) {
                 remainingRunsInWindow = Math.min(byCredits, aiInsightsQuota.remaining);
             } else {
                 remainingRunsInWindow = byCredits;
@@ -735,7 +745,7 @@ export async function getAccountUsageSummary(
     for (const entry of chartAiEntries) {
         const bucket = bucketMap.get(toUtcDateKey(entry.createdAt));
         if (!bucket) continue;
-        if (entry.type === "ai_recap_insight") {
+        if (isAiInsightEventType(entry.type)) {
             bucket.insightsCreated += 1;
         }
         bucket.aiCreditsUsed += entry.credits;
