@@ -112,7 +112,7 @@ const RequestDialogAdmin = ({
           </DialogHeader>
           <div className="grid gap-4 py-4">
             <div className="grid gap-3">
-              <SpotifySearch onTrackSelect={handleTrackSelect} allowExplicit={allowExplicit} />
+              <SpotifySearch onTrackSelect={handleTrackSelect} allowExplicit={allowExplicit} roomId={roomId} />
               {selectedTrack && (
                 <div className="flex items-center gap-3 rounded-lg bg-muted/50 p-3 ring-1 ring-foreground/10">
                   <img

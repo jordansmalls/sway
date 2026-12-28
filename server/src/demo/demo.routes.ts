@@ -6,6 +6,15 @@ import { DemoSession, type DemoDocument } from "./demo.model";
 import { demoRecommendations, demoRequest, seedDemo } from "./demo.seed";
 import { demoDisplayQr } from "./demo.display";
 import { DemoSpotifyError, getDemoSpotifyTrack, searchDemoSpotify, sendDemoSpotifyError } from "./demo.spotify";
+import {
+    runVibeSearch,
+    sendVibeSearchError,
+    VIBE_SEARCH_MAX_PROMPT_LENGTH,
+    VIBE_SEARCH_MIN_PROMPT_LENGTH,
+    VIBE_SEARCH_ROOM_GUEST_LIMIT,
+    VIBE_SEARCH_ROOM_WINDOW_MS,
+    VibeSearchError,
+} from "../services/vibe-search.service";
 import type { RoomRecapAiInsight } from "../models/room-recap.model";
 import { computeRecapStats, formatRoomRecapResponse, pickThemeVariant } from "../services/room-recap.service";
 import { enrichLog, trackEvent } from "../config/logger";
@@ -250,6 +259,34 @@ demoRouter.use("/api", async (req, res) => {
         room.updatedAt = new Date().toISOString();
         if (await save(session, res)) return ok({ updatedRoom: room });
         return;
+    }
+    if (req.method === "POST" && path === "/spotify/vibe-search") {
+        const rawPrompt = body.prompt;
+        if (
+            typeof rawPrompt !== "string" ||
+            rawPrompt.trim().length < VIBE_SEARCH_MIN_PROMPT_LENGTH ||
+            rawPrompt.length > VIBE_SEARCH_MAX_PROMPT_LENGTH
+        ) {
+            return fail(res, 400, `Describe the song in ${VIBE_SEARCH_MIN_PROMPT_LENGTH} to ${VIBE_SEARCH_MAX_PROMPT_LENGTH} characters.`);
+        }
+        try {
+            const result = await runVibeSearch(
+                {
+                    prompt: rawPrompt,
+                    allowExplicit: room.allowExplicit !== false,
+                    roomDescription: room.roomDescription,
+                    guestId: `demo:${String(session._id)}`,
+                    scopeKey: `room:${room._id}`,
+                    limit: VIBE_SEARCH_ROOM_GUEST_LIMIT,
+                    windowMs: VIBE_SEARCH_ROOM_WINDOW_MS,
+                },
+                { searchFn: searchDemoSpotify },
+            );
+            return ok(result);
+        } catch (error) {
+            if (error instanceof VibeSearchError) return sendVibeSearchError(error, res);
+            return sendDemoSpotifyError(error, res);
+        }
     }
     if (!room.active) return fail(res, 409, "This demo room has ended. Reset it to try again.");
     if (req.method === "POST" && path === "/requests") {

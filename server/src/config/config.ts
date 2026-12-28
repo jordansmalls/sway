@@ -34,6 +34,7 @@ interface AppConfig {
     email_from: string;
     openai_api_key: string | undefined;
     openai_model: string;
+    openai_vibe_model: string;
     posthog_api_key: string | undefined;
     posthog_host: string;
     posthog_logs_enabled: boolean;
@@ -54,6 +55,7 @@ const config: AppConfig = {
     email_from: process.env.RESEND_FROM_EMAIL || "Sway <no-reply@sway.onl>",
     openai_api_key: process.env.OPENAI_API_KEY?.trim() || undefined,
     openai_model: process.env.OPENAI_MODEL?.trim() || "gpt-5-mini",
+    openai_vibe_model: process.env.OPENAI_VIBE_MODEL?.trim() || "gpt-4.1-nano",
     posthog_api_key: process.env.POSTHOG_API_KEY || process.env.POSTHOG_PROJECT_TOKEN || undefined,
     posthog_host: (process.env.POSTHOG_HOST || "https://us.i.posthog.com").replace(/\/$/, ""),
     posthog_logs_enabled: process.env.POSTHOG_LOGS_ENABLED !== "false",

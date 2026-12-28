@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query"
+import { useMutation, useQuery } from "@tanstack/react-query"
 
 import { apiClient } from "@/api/client"
 import type { SpotifyTrack, SpotifyTrackDetails } from "@/api/types"
@@ -25,6 +25,23 @@ type TrackDetailsResponse = {
 type ArtistTopTracksResponse = {
   success: true
   tracks: SpotifyTrack[]
+}
+
+export type VibeSearchRequest = {
+  prompt: string
+  roomId?: string
+  allowExplicit?: boolean
+}
+
+export type VibeSearchResponse = {
+  success: true
+  tracks: SpotifyTrack[]
+  queries: string[]
+  cached: boolean
+  allowExplicit: boolean
+  filteredExplicitCount: number
+  remaining: number
+  limit: number
 }
 
 export const spotifyKeys = {
@@ -57,6 +74,14 @@ export async function getArtistTopTracks(id: string) {
   return data
 }
 
+export async function vibeSearchTracks(payload: VibeSearchRequest) {
+  const { data } = await apiClient.post<VibeSearchResponse>(
+    "/api/spotify/vibe-search",
+    payload
+  )
+  return data
+}
+
 export function useSearchTracksQuery(query: string) {
   return useQuery({
     queryKey: spotifyKeys.search(query),
@@ -80,5 +105,11 @@ export function useArtistTopTracksQuery(id: string) {
     queryKey: spotifyKeys.artistTopTracks(id),
     queryFn: () => getArtistTopTracks(id),
     enabled: id.length > 0,
+  })
+}
+
+export function useVibeSearchMutation() {
+  return useMutation({
+    mutationFn: vibeSearchTracks,
   })
 }

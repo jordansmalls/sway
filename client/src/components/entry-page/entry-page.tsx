@@ -6,9 +6,11 @@ import './entry-page.css';
 export function EntryPage({
   children,
   artwork = 'crowd',
+  contentClassName,
 }: {
   children: ReactNode;
   artwork?: 'crowd' | 'dj';
+  contentClassName?: string;
 }) {
   return (
     <div
@@ -23,7 +25,7 @@ export function EntryPage({
         </a>
       </header>
       <main className="flex w-full flex-1 items-center justify-center py-12">
-        <div className="w-full max-w-sm">{children}</div>
+        <div className={cn('w-full max-w-sm', contentClassName)}>{children}</div>
       </main>
     </div>
   );

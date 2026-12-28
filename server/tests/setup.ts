@@ -40,6 +40,11 @@ vi.mock("../src/middlewares/rate-limiters/spotify.limiter.ts", () => ({
     spotifyIpLimiter: pass,
 }));
 
+vi.mock("../src/middlewares/rate-limiters/vibe-search.limiter.ts", () => ({
+    VIBE_SEARCH_IP_LIMIT: 60,
+    vibeSearchIpLimiter: pass,
+}));
+
 vi.mock("../src/services/spotify-client.ts", async (importOriginal) => {
     const actual = await importOriginal<typeof import("../src/services/spotify-client")>();
     return { ...actual, getSpotifyTrack: vi.fn().mockRejectedValue(new actual.SpotifyError(503, "Spotify is temporarily unavailable.")) };

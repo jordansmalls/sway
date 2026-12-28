@@ -45,6 +45,7 @@ export const router = createBrowserRouter(
       <Route path="/forgot-password" lazy={lazyDefault(() => import("../pages/auth/ForgotPassword"))} />
       <Route path="/reset-password" lazy={lazyDefault(() => import("../pages/auth/ResetPassword"))} />
       <Route path="/demo" lazy={lazyDefault(() => import("../pages/Demo"))} />
+      <Route path="/vibe-search" lazy={lazyDefault(() => import("../pages/VibeSearch"))} />
       <Route lazy={lazyDefault(() => import("../pages/DemoExperience"))}>
         <Route path="/demo/dj" element={null} />
         <Route path="/demo/guest" element={null} />

@@ -1,13 +1,21 @@
-import { useState } from 'react';
-import { Search } from 'lucide-react';
+import { useState, type KeyboardEvent } from 'react';
+import axios from 'axios';
+import { ArrowLeft, Search, ShieldCheck, Sparkles } from 'lucide-react';
 import { useDebouncedValue } from '../../hooks/use-debounced-value';
+import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { Spinner } from '../ui/spinner';
-import { useSearchTracksQuery } from '@/api/spotify';
+import { useSearchTracksQuery, useVibeSearchMutation } from '@/api/spotify';
 import { useDemoSession } from '@/components/demo/demo-context';
 import { getApiErrorMessage } from '@/api/client';
 import { formatDuration } from '@/lib/format';
 import { cn } from '@/lib/utils';
+import {
+  shouldSuggestVibeSearch,
+  VIBE_SEARCH_MAX_LENGTH,
+  VIBE_SEARCH_MIN_LENGTH,
+  VIBE_SEARCH_ROOM_CHIPS,
+} from '@/lib/vibe-search-helpers';
 import { ExplicitBadge } from './explicit-badge';
 
 export interface SpotifySearchTrack {
@@ -20,19 +28,29 @@ export interface SpotifySearchTrack {
   explicit?: boolean;
 }
 
-interface SpotifySearchTestProps {
+interface SpotifySearchProps {
   onTrackSelect: (track: SpotifySearchTrack) => void;
   allowExplicit?: boolean;
+  roomId?: string;
 }
 
-const SpotifySearch = ({ onTrackSelect, allowExplicit = true }: SpotifySearchTestProps) => {
+type SearchMode = 'literal' | 'vibe';
+
+const SpotifySearch = ({ onTrackSelect, allowExplicit = true, roomId }: SpotifySearchProps) => {
   const demo = useDemoSession();
+  const [mode, setMode] = useState<SearchMode>('literal');
   const [search, setSearch] = useState('');
+  const [vibePrompt, setVibePrompt] = useState('');
+  const [vibeQuota, setVibeQuota] = useState<{ remaining: number; limit: number } | null>(null);
 
   const debouncedSearchValue = useDebouncedValue(search, demo ? 500 : 300);
-  const canSearch = debouncedSearchValue.trim().length >= 2;
-  const searchQuery = useSearchTracksQuery(canSearch ? debouncedSearchValue : '');
-  const results = searchQuery.data?.tracks ?? [];
+  const canLiteralSearch = mode === 'literal' && debouncedSearchValue.trim().length >= 2;
+  const searchQuery = useSearchTracksQuery(canLiteralSearch ? debouncedSearchValue : '');
+  const literalResults = searchQuery.data?.tracks ?? [];
+
+  const vibeMutation = useVibeSearchMutation();
+  const vibeData = vibeMutation.data;
+  const vibeResults = vibeData?.tracks ?? [];
 
   // Unknown (undefined) stays selectable; the server makes the final call.
   const isBlocked = (track: SpotifySearchTrack) => !allowExplicit && track.explicit === true;
@@ -41,10 +59,232 @@ const SpotifySearch = ({ onTrackSelect, allowExplicit = true }: SpotifySearchTes
     if (isBlocked(track)) return;
     onTrackSelect(track);
     setSearch('');
+    setVibePrompt('');
+    vibeMutation.reset();
   };
 
+  const runVibeSearch = (promptOverride?: string) => {
+    const trimmed = (promptOverride ?? vibePrompt).trim();
+    if (trimmed.length < VIBE_SEARCH_MIN_LENGTH || vibeMutation.isPending) return;
+    if (promptOverride !== undefined) {
+      setVibePrompt(promptOverride);
+    }
+
+    vibeMutation.mutate(
+      {
+        prompt: trimmed,
+        ...(roomId ? { roomId } : { allowExplicit }),
+      },
+      {
+        onSuccess: (data) => {
+          setVibeQuota({ remaining: data.remaining, limit: data.limit });
+        },
+        onError: (error) => {
+          if (axios.isAxiosError(error) && error.response?.status === 429) {
+            const payload = error.response.data as { remaining?: unknown; limit?: unknown } | undefined;
+            if (typeof payload?.remaining === 'number' && typeof payload?.limit === 'number') {
+              setVibeQuota({ remaining: payload.remaining, limit: payload.limit });
+            }
+          }
+        },
+      }
+    );
+  };
+
+  const enterVibeMode = (autoRun = false) => {
+    const carried = search.trim();
+    setMode('vibe');
+    vibeMutation.reset();
+    if (carried) {
+      setVibePrompt(carried);
+      if (autoRun && carried.length >= VIBE_SEARCH_MIN_LENGTH) {
+        runVibeSearch(carried);
+      }
+    }
+  };
+
+  const exitVibeMode = () => {
+    const carried = vibePrompt.trim();
+    setMode('literal');
+    vibeMutation.reset();
+    if (carried && !search.trim()) {
+      setSearch(carried);
+    }
+  };
+
+  const handleVibeKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter') {
+      // Prevent submitting the surrounding RequestDialog form while running Vibe Search.
+      e.preventDefault();
+      e.stopPropagation();
+      runVibeSearch();
+    }
+  };
+
+  const showVibeAutoSuggest =
+    mode === 'literal' &&
+    canLiteralSearch &&
+    searchQuery.isSuccess &&
+    !searchQuery.isFetching &&
+    shouldSuggestVibeSearch(debouncedSearchValue, literalResults.length);
+
+  const renderTrackRow = (track: SpotifySearchTrack) => {
+    const blocked = isBlocked(track);
+    return (
+      <button
+        type="button"
+        key={track.id}
+        onClick={() => handleSelect(track)}
+        aria-disabled={blocked || undefined}
+        className={cn(
+          'flex w-full items-center gap-3 rounded-md p-2 text-left transition-colors focus-visible:outline-none',
+          blocked
+            ? 'cursor-not-allowed opacity-50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset'
+            : 'hover:bg-muted focus-visible:bg-muted'
+        )}
+      >
+        <img
+          src={track.albumImage}
+          alt={`Album art for ${track.name}`}
+          className="size-11 shrink-0 rounded-md bg-muted object-cover"
+        />
+        <div className="min-w-0 flex-1">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <div className="truncate text-sm font-medium">{track.name}</div>
+            <ExplicitBadge explicit={track.explicit} />
+          </div>
+          <div className="truncate text-xs text-muted-foreground">{track.artist}</div>
+          {blocked && (
+            <div className="truncate text-xs text-muted-foreground">Not allowed in this room</div>
+          )}
+        </div>
+        <div className="shrink-0 text-xs tabular-nums text-muted-foreground">
+          {formatDuration(track.duration_ms)}
+        </div>
+      </button>
+    );
+  };
+
+  if (mode === 'vibe') {
+    const quotaExhausted = vibeQuota !== null && vibeQuota.remaining === 0;
+    const canSubmitVibe =
+      vibePrompt.trim().length >= VIBE_SEARCH_MIN_LENGTH && !vibeMutation.isPending && !quotaExhausted;
+
+    return (
+      <div className="w-full space-y-2.5 tracking-tight">
+        <div className="flex items-center justify-between gap-2">
+          <div className="inline-flex items-center gap-1.5 text-xs font-medium text-primary">
+            <span>Vibe Search</span>
+            {vibeQuota && (
+              <span className="font-normal text-muted-foreground">
+                · {vibeQuota.remaining}/{vibeQuota.limit} left
+              </span>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={exitVibeMode}
+            className="inline-flex items-center gap-1 text-xs text-muted-foreground transition-colors hover:text-foreground"
+          >
+            <ArrowLeft className="size-3" aria-hidden="true" />
+            <span>Search by title</span>
+          </button>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <Input
+            type="text"
+            value={vibePrompt}
+            onChange={(e) => setVibePrompt(e.target.value)}
+            onKeyDown={handleVibeKeyDown}
+            placeholder="Describe the song, lyrics, or vibe…"
+            aria-label="Describe the song, lyrics, or vibe"
+            maxLength={VIBE_SEARCH_MAX_LENGTH}
+            className="h-10 flex-1 rounded-lg border-primary/35 bg-background shadow-none focus-visible:border-primary"
+          />
+          <Button
+            type="button"
+            size="sm"
+            onClick={() => runVibeSearch()}
+            disabled={!canSubmitVibe}
+            className="h-10 shrink-0 px-3.5"
+          >
+            {vibeMutation.isPending ? <Spinner className="size-4" /> : 'Match'}
+          </Button>
+        </div>
+
+        {!vibePrompt.trim() && !vibeMutation.isPending && !vibeData && !vibeMutation.isError && (
+          <div className="flex flex-col items-start gap-1 pt-0.5">
+            {VIBE_SEARCH_ROOM_CHIPS.map((chip) => (
+              <button
+                key={chip}
+                type="button"
+                disabled={quotaExhausted}
+                onClick={() => runVibeSearch(chip)}
+                className="text-left text-xs text-muted-foreground transition-colors hover:text-foreground hover:underline underline-offset-2 disabled:pointer-events-none disabled:opacity-50"
+              >
+                “{chip}”
+              </button>
+            ))}
+          </div>
+        )}
+
+        {vibeMutation.isPending && (
+          <div className="rounded-lg border bg-popover p-3 text-popover-foreground shadow-sm">
+            <div className="flex items-center gap-3 text-sm text-muted-foreground">
+              <Spinner className="size-4" />
+              <span>Matching your vibe against Spotify…</span>
+            </div>
+          </div>
+        )}
+
+        {vibeMutation.isError && (
+          <div className="space-y-2 rounded-lg border border-destructive/25 bg-destructive/5 p-3 text-xs text-destructive">
+            <p>{getApiErrorMessage(vibeMutation.error, 'Could not match that vibe right now. Try searching by title.')}</p>
+            <button
+              type="button"
+              onClick={exitVibeMode}
+              className="font-medium underline underline-offset-2"
+            >
+              Switch back to title search
+            </button>
+          </div>
+        )}
+
+        {vibeData && !vibeMutation.isPending && (
+          <div className="rounded-lg border bg-popover text-popover-foreground shadow-sm">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-2 text-[11px] text-muted-foreground">
+              <span>Verified Spotify matches</span>
+              {!allowExplicit && (
+                <span className="inline-flex items-center gap-1 font-medium text-emerald-600 dark:text-emerald-400">
+                  <ShieldCheck className="size-3" aria-hidden="true" />
+                  Clean Only
+                  {vibeData.filteredExplicitCount > 0
+                    ? ` · ${vibeData.filteredExplicitCount} explicit hidden`
+                    : ''}
+                </span>
+              )}
+            </div>
+
+            {vibeResults.length === 0 ? (
+              <div className="p-3 text-sm text-muted-foreground">
+                {!allowExplicit && vibeData.filteredExplicitCount > 0
+                  ? 'Every match for that description was explicit, and this room is Clean Only. Try describing a cleaner vibe!'
+                  : 'No verified Spotify tracks matched that description. Try adding an era, lyric, or artist.'}
+              </div>
+            ) : (
+              <div className="max-h-64 overflow-y-auto p-1">
+                {vibeResults.map(renderTrackRow)}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  }
+
   return (
-    <div className="w-full tracking-tight">
+    <div className="w-full space-y-2 tracking-tight">
       <div className="relative">
         <div className="relative">
           <Input
@@ -73,52 +313,60 @@ const SpotifySearch = ({ onTrackSelect, allowExplicit = true }: SpotifySearchTes
             {getApiErrorMessage(searchQuery.error, 'Failed to fetch tracks. Please try again.')}
           </div>
         )}
-        {canSearch && searchQuery.isSuccess && !searchQuery.isFetching && results.length === 0 && (
-          <div className="absolute z-50 mt-1 w-full rounded-lg bg-popover p-3 text-sm text-muted-foreground shadow-md ring-1 ring-foreground/10">
-            No tracks found. Try another title or artist.
+
+        {canLiteralSearch && searchQuery.isSuccess && !searchQuery.isFetching && literalResults.length === 0 && (
+          <div className="absolute z-50 mt-1 w-full space-y-2.5 rounded-lg bg-popover p-3 text-sm text-muted-foreground shadow-md ring-1 ring-foreground/10">
+            <p>No exact title or artist matches found.</p>
+            {showVibeAutoSuggest && (
+              <button
+                type="button"
+                onClick={() => enterVibeMode(true)}
+                className="flex w-full items-center justify-between gap-2 rounded-md border border-primary/25 bg-primary/10 px-3 py-2 text-left text-xs font-medium text-primary transition-colors hover:bg-primary/15"
+              >
+                <span className="flex items-center gap-2 min-w-0">
+                  <Sparkles className="size-3.5 shrink-0" aria-hidden="true" />
+                  <span className="truncate">
+                    Try Vibe Search for “{debouncedSearchValue.trim()}”
+                  </span>
+                </span>
+                <span className="shrink-0 font-semibold">Go →</span>
+              </button>
+            )}
           </div>
         )}
 
-        {!searchQuery.isFetching && results.length > 0 && (
+        {!searchQuery.isFetching && literalResults.length > 0 && (
           <div className="absolute z-50 mt-1 max-h-80 w-full overflow-y-auto rounded-lg bg-popover p-1 text-popover-foreground shadow-md ring-1 ring-foreground/10">
-            {results.map((track) => {
-              const blocked = isBlocked(track);
-              return (
+            {literalResults.map(renderTrackRow)}
+            {showVibeAutoSuggest && (
+              <div className="mt-1 border-t p-1.5">
                 <button
                   type="button"
-                  key={track.id}
-                  onClick={() => handleSelect(track)}
-                  aria-disabled={blocked || undefined}
-                  className={cn(
-                    'flex w-full items-center gap-3 rounded-md p-2 text-left transition-colors focus-visible:outline-none',
-                    blocked
-                      ? 'cursor-not-allowed opacity-50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset'
-                      : 'hover:bg-muted focus-visible:bg-muted'
-                  )}
+                  onClick={() => enterVibeMode(true)}
+                  className="flex w-full items-center justify-between gap-2 rounded-md bg-primary/10 px-2.5 py-2 text-left text-xs font-medium text-primary transition-colors hover:bg-primary/15"
                 >
-                  <img
-                    src={track.albumImage}
-                    alt={`Album art for ${track.name}`}
-                    className="size-11 shrink-0 rounded-md bg-muted object-cover"
-                  />
-                  <div className="min-w-0 flex-1">
-                    <div className="flex min-w-0 items-center gap-1.5">
-                      <div className="truncate text-sm font-medium">{track.name}</div>
-                      <ExplicitBadge explicit={track.explicit} />
-                    </div>
-                    <div className="truncate text-xs text-muted-foreground">{track.artist}</div>
-                    {blocked && (
-                      <div className="truncate text-xs text-muted-foreground">Not allowed in this room</div>
-                    )}
-                  </div>
-                  <div className="shrink-0 text-xs tabular-nums text-muted-foreground">
-                    {formatDuration(track.duration_ms)}
-                  </div>
+                  <span className="flex items-center gap-1.5 min-w-0">
+                    <Sparkles className="size-3.5 shrink-0" aria-hidden="true" />
+                    <span className="truncate">
+                      Not the song? Describe it with Vibe Search
+                    </span>
+                  </span>
+                  <span className="shrink-0 font-semibold">Try →</span>
                 </button>
-              );
-            })}
+              </div>
+            )}
           </div>
         )}
+      </div>
+
+      <div className="flex items-center justify-between">
+        <button
+          type="button"
+          onClick={() => enterVibeMode(false)}
+          className="text-xs text-muted-foreground transition-colors hover:text-primary"
+        >
+          Can&apos;t remember the title? Describe it.
+        </button>
       </div>
     </div>
   );
