@@ -10,6 +10,7 @@ import { roomKeys } from "@/api/rooms"
 import type {
   ApiMessageResponse,
   CreateRequestTrack,
+  RequestBoothMeta,
   RequestStatus,
   SongRequest,
   SpotifyTrack,
@@ -18,6 +19,7 @@ import type {
 import {
   requestKeys,
   optimisticallyUpdateRequest,
+  patchRequestBoothMetaInCache,
   removeRequestFromCaches,
   upsertRequestInRoomCache,
   type RequestAction,
@@ -29,6 +31,7 @@ export {
   getSongRequestRoomId,
   sortRequestsForQueue,
   upsertRequestInRoomCache,
+  patchRequestBoothMetaInCache,
   removeRequestFromRoomCache,
   type RequestScope,
   type UpsertRequestOptions,
@@ -263,6 +266,38 @@ export function useUndoRequestPlayingMutation() {
 
 export function useRemoveRequestMutation() {
   return useRequestActionMutation(removeRequest, "delete", { invalidateDjSummaries: true })
+}
+
+export type UpdateRequestBoothMetaInput = {
+  requestId: string
+  boothNote?: string | null
+  boothFlagged?: boolean
+}
+
+type UpdateRequestBoothMetaResponse = {
+  success: true
+  boothMeta: RequestBoothMeta
+}
+
+export async function updateRequestBoothMeta({
+  requestId,
+  ...body
+}: UpdateRequestBoothMetaInput) {
+  const { data } = await apiClient.put<UpdateRequestBoothMetaResponse>(
+    `/api/requests/${encodeURIComponent(requestId)}/booth-note`,
+    body
+  )
+  return data
+}
+
+export function useUpdateRequestBoothMetaMutation() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: updateRequestBoothMeta,
+    onSuccess: ({ boothMeta }) => {
+      patchRequestBoothMetaInCache(queryClient, boothMeta)
+    },
+  })
 }
 
 export type RequestsByRoomQueryOptions = {

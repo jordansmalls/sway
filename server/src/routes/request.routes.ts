@@ -5,12 +5,14 @@ import {
     markRequestPlayed,
     undoRequestPlaying,
     deleteRequest,
+    updateRequestBoothMeta,
     fetchRequestDetails,
     fetchRoomRequests,
     filterRequests,
 } from "../controllers/request.controller.js";
 import express, { type RequestHandler } from "express";
-import { identifyRoomOwner, protect } from "../middlewares/auth.middleware.js";
+import { identifyRoomOwner, optionalProtect, protect } from "../middlewares/auth.middleware.js";
+import { requireModeratorsFlag } from "../middlewares/feature-flag.middleware.js";
 import { ensureGuestId } from "../middlewares/guest.middleware.js";
 import { guestIpLimiter, voteLimiter } from "../middlewares/rate-limiters/vote.limiter.js";
 import { djLimiter } from "../middlewares/rate-limiters/dj.limiter.js";
@@ -49,6 +51,13 @@ router.put("/:requestId/undo-playing", protect, undoRequestPlaying);
  */
 router.delete("/:requestId/delete", protect, deleteRequest);
 
+/**
+ * @desc    Update private booth note / priority flag on a Song Request
+ * @route   PUT /api/requests/:requestId/booth-note
+ * @access  PRIVATE (host or accepted moderator)
+ */
+router.put("/:requestId/booth-note", protect, requireModeratorsFlag, djLimiter, updateRequestBoothMeta);
+
 // === Public Routes === //
 
 /**
@@ -68,9 +77,9 @@ router.put("/vote", ensureGuestId, guestIpLimiter, voteLimiter, upvoteRequest);
 /**
  * @desc    Get Room Requests
  * @route   GET /api/requests/:roomId/requests
- * @access  PUBLIC
+ * @access  PUBLIC (includes private booth notes only for host/accepted moderators)
  */
-router.get("/:roomId/requests", ensureGuestId, fetchRoomRequests);
+router.get("/:roomId/requests", optionalProtect, ensureGuestId, fetchRoomRequests);
 
 /**
  * @desc    Get Request details
@@ -82,8 +91,8 @@ router.get("/:requestId", fetchRequestDetails);
 /**
  * @desc    Filter Requests
  * @route   GET /api/requests/:roomId/filter
- * @access  PUBLIC
+ * @access  PUBLIC (includes private booth notes only for host/accepted moderators)
  */
-router.get("/:roomId/filter", ensureGuestId, filterRequests);
+router.get("/:roomId/filter", optionalProtect, ensureGuestId, filterRequests);
 
 export default router;

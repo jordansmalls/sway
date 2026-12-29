@@ -4,9 +4,10 @@ import { ArrowUpRight, Check, Laptop, Moon, Sun } from 'lucide-react';
 import { toast } from 'sonner';
 import { getApiErrorMessage } from '@/api/client';
 
-import { useAccountUsageQuery, useCurrentUserQuery, useDeleteAccountMutation, useUpdatePasswordMutation, useUpdateProfileMutation, type UpdatePasswordInput } from '@/api';
+import { useAccountUsageQuery, useCurrentUserQuery, useDeleteAccountMutation, useUpdatePasswordMutation, useUpdateProfileMutation, type AccountRole, type UpdatePasswordInput } from '@/api';
 import { useToastPosition, type ToastPosition } from '@/hooks/use-toast-position';
 import { cn } from '@/lib/utils';
+import { hasModeratorsFeature } from '@/lib/feature-flags';
 import { buildProfileUpdate, isEmailChange } from '@/lib/profile-update';
 import { formatMonthlyPrice, formatResetCountdown, getQuotaIndicatorClass } from '@/lib/usage-calculator';
 import { useTheme } from '@/components/theme/theme-provider';
@@ -47,6 +48,7 @@ export function SettingsForm() {
   const { position, setPosition } = useToastPosition();
   const [username, setUsername] = useState<string | null>(null);
   const [email, setEmail] = useState<string | null>(null);
+  const [accountRole, setAccountRole] = useState<AccountRole | null>(null);
   const [profileErrors, setProfileErrors] = useState<ProfileErrors>({});
   const [profilePassword, setProfilePassword] = useState('');
   const [currentPassword, setCurrentPassword] = useState('');
@@ -57,7 +59,13 @@ export function SettingsForm() {
 
   const usernameValue = username ?? userData?.user.username ?? '';
   const emailValue = email ?? userData?.user.email ?? '';
-  const hasProfileChanges = usernameValue !== (userData?.user.username ?? '') || emailValue !== (userData?.user.email ?? '');
+  const modsEnabled = hasModeratorsFeature(userData?.user);
+  const savedRole: AccountRole = userData?.user.accountRole ?? 'dj';
+  const roleValue: AccountRole = accountRole ?? savedRole;
+  const hasProfileChanges =
+    usernameValue !== (userData?.user.username ?? '') ||
+    emailValue !== (userData?.user.email ?? '') ||
+    (modsEnabled && roleValue !== savedRole);
   const emailChanged = isEmailChange(emailValue, userData?.user.email ?? '');
 
   async function handleProfileSubmit(event: React.FormEvent) {
@@ -69,8 +77,13 @@ export function SettingsForm() {
     setProfileErrors(errors);
     if (Object.keys(errors).length) return;
     try {
-      await updateProfile.mutateAsync(buildProfileUpdate({ username: usernameValue, email: emailValue, currentPassword: profilePassword }, userData?.user.email ?? ''));
+      const payload = buildProfileUpdate({ username: usernameValue, email: emailValue, currentPassword: profilePassword }, userData?.user.email ?? '');
+      if (modsEnabled && roleValue !== savedRole) {
+        payload.accountRole = roleValue;
+      }
+      await updateProfile.mutateAsync(payload);
       setProfilePassword('');
+      setAccountRole(null);
       toast.success('Account updated', { description: 'Your profile changes have been saved.' });
     } catch (error) {
       console.error("There was an error updating a user's profile:", error);
@@ -124,6 +137,32 @@ export function SettingsForm() {
             <TextField id="username" label="Username" value={usernameValue} error={profileErrors.username} onChange={(value) => { setUsername(value); setProfileErrors((old) => ({ ...old, username: undefined })); }} />
             <TextField id="email" label="Email address" type="email" value={emailValue} error={profileErrors.email} onChange={(value) => { setEmail(value); setProfileErrors((old) => ({ ...old, email: undefined })); }} />
             {emailChanged && <TextField id="profilePassword" label="Current password" type="password" value={profilePassword} error={profileErrors.profilePassword} onChange={(value) => { setProfilePassword(value); setProfileErrors((old) => ({ ...old, profilePassword: undefined })); }} />}
+            {modsEnabled && (
+              <div className="space-y-1.5">
+                <Label>Account type</Label>
+                <div className="grid grid-cols-2 gap-2">
+                  {([
+                    { value: 'dj', label: 'DJ / Host', desc: 'Full dashboard & host rooms' },
+                    { value: 'moderator', label: 'Moderator', desc: 'Simplified booth dashboard' },
+                  ] as const).map((option) => (
+                    <button
+                      key={option.value}
+                      type="button"
+                      onClick={() => setAccountRole(option.value)}
+                      className={cn(
+                        'flex flex-col items-start rounded-lg border px-3 py-2 text-left transition-colors',
+                        roleValue === option.value
+                          ? 'border-foreground bg-muted/60 text-foreground'
+                          : 'border-border text-muted-foreground hover:bg-muted/30'
+                      )}
+                    >
+                      <span className="text-xs font-medium text-foreground">{option.label}</span>
+                      <span className="text-[11px] text-muted-foreground">{option.desc}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
             <Button type="submit" disabled={!hasProfileChanges || updateProfile.isPending}>{updateProfile.isPending ? 'Saving…' : 'Save changes'}</Button>
           </>}</div>
         </form>

@@ -39,6 +39,7 @@ interface AppConfig {
     posthog_host: string;
     posthog_logs_enabled: boolean;
     log_format: string | undefined;
+    mods_flag_passcode: string;
 }
 
 const config: AppConfig = {
@@ -60,6 +61,7 @@ const config: AppConfig = {
     posthog_host: (process.env.POSTHOG_HOST || "https://us.i.posthog.com").replace(/\/$/, ""),
     posthog_logs_enabled: process.env.POSTHOG_LOGS_ENABLED !== "false",
     log_format: process.env.LOG_FORMAT || undefined,
+    mods_flag_passcode: process.env.MODS_FLAG_PASSCODE?.trim() || "mods",
 };
 
 export function validateRuntimeConfig() {

@@ -5,6 +5,13 @@ export type ApiMessageResponse = {
 
 export type PlanId = "free" | "pro" | "studio"
 
+export type AccountRole = "dj" | "moderator"
+export type RoomViewerRole = "owner" | "moderator" | "pending_moderator" | null
+
+export type UserFeatureFlags = {
+  moderators: boolean
+}
+
 export type User = {
   _id: string
   username?: string
@@ -13,6 +20,8 @@ export type User = {
   active?: boolean
   hasActiveRoom: boolean
   hasUsername: boolean
+  accountRole?: AccountRole
+  featureFlags?: UserFeatureFlags
   admin?: boolean
   createdAt: string
   updatedAt: string
@@ -25,6 +34,7 @@ export type Room = {
   roomCode: string
   roomQr?: string
   roomCreator?: string | User
+  viewerRole?: RoomViewerRole
   active: boolean
   allowExplicit: boolean
   liveGuests?: number
@@ -35,6 +45,88 @@ export type Room = {
   djUsername?: string | null
   createdAt: string
   updatedAt: string
+}
+
+export type RoomModeratorStatus = "pending" | "accepted"
+
+export type RoomModerator = {
+  _id: string
+  userId: string
+  username: string
+  accountRole: AccountRole
+  status: RoomModeratorStatus
+  invitedAt: string
+  acceptedAt: string | null
+}
+
+export type ModeratorInvite = {
+  _id: string
+  roomId: string
+  roomName: string
+  roomDescription: string
+  roomCode: string
+  hostUsername: string | null
+  liveGuests: number
+  invitedAt: string
+}
+
+export type ModeratedActiveRoom = {
+  _id: string
+  roomName: string
+  roomDescription: string
+  roomCode: string
+  active: boolean
+  allowExplicit: boolean
+  hostUsername: string | null
+  liveGuests: number
+  uniqueGuests: number
+  peakConcurrentGuests: number
+  acceptedAt: string | null
+  createdAt: string
+}
+
+export type ModeratedPastRoom = {
+  _id: string
+  roomName: string
+  roomDescription: string
+  roomCode: string
+  active: boolean
+  hostUsername: string | null
+  endedAt: string | null
+  createdAt: string
+}
+
+export type ModeratorMessage = {
+  _id: string
+  roomId: string
+  senderId: string
+  senderUsername: string
+  senderRole: "owner" | "moderator"
+  body: string
+  createdAt: string
+}
+
+export type BoothMemberStatus = "on_decks" | "mcing" | "assisting" | "on_break"
+
+export type BoothMemberPresence = {
+  userId: string
+  username: string
+  role: "owner" | "moderator"
+  status: BoothMemberStatus
+  updatedAt: string
+}
+
+export type BoothPresencePayload = {
+  roomId: string
+  members: BoothMemberPresence[]
+}
+
+export type RequestBoothMeta = {
+  roomId: string
+  requestId: string
+  boothNote: string | null
+  boothNoteBy: string | null
+  boothFlagged: boolean
 }
 
 export type RequestStatus = "pending" | "playing" | "played" | "rejected"
@@ -69,6 +161,9 @@ export type SongRequest = {
   playedAt: string | null
   requestedBy?: string
   completedAt: string | null
+  boothNote?: string | null
+  boothNoteBy?: string | null
+  boothFlagged?: boolean
   track: RequestTrack
   createdAt: string
   updatedAt: string

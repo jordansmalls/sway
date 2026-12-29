@@ -88,6 +88,26 @@ const requestSchema = new Schema(
             ref: "Request",
             select: false,
         },
+        // Private booth-only note & priority flag visible only to the host and accepted moderators.
+        boothNote: {
+            type: String,
+            trim: true,
+            maxLength: 200,
+            default: null,
+            select: false,
+        },
+        boothNoteBy: {
+            type: String,
+            trim: true,
+            maxLength: 40,
+            default: null,
+            select: false,
+        },
+        boothFlagged: {
+            type: Boolean,
+            default: false,
+            select: false,
+        },
         // A required subdocument (not a nested path) so `track` is typed as always present.
         track: { type: trackSchema, required: true },
     },
@@ -98,6 +118,9 @@ const requestSchema = new Schema(
 
 const hideInternalFields = (_doc: unknown, ret: Record<string, unknown>) => {
     delete ret.demotedRequestId;
+    delete ret.boothNote;
+    delete ret.boothNoteBy;
+    delete ret.boothFlagged;
     return ret;
 };
 requestSchema.set("toJSON", { transform: hideInternalFields });

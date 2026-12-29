@@ -1,5 +1,6 @@
 import type { Server, Socket } from "socket.io";
 import Room from "../models/room.model.js";
+import RoomModerator from "../models/room-moderator.model.js";
 import RoomVisit from "../models/room-visit.model.js";
 import { enrichLog, logger } from "../config/logger.js";
 
@@ -266,7 +267,22 @@ export function createRoomPresenceTracker({
         enrichLog({ roomId, ...(userId ? { userId } : {}) });
 
         const isRoomOwner = Boolean(userId && userId === String(room.roomCreator));
-        const isCountedGuest = room.active && role === "guest" && !isRoomOwner;
+        let isRoomModerator = false;
+        if (!isRoomOwner && userId) {
+            try {
+                isRoomModerator = Boolean(
+                    await RoomModerator.exists({
+                        roomId,
+                        userId,
+                        status: "accepted",
+                    }),
+                );
+            } catch (err) {
+                logger.error({ err, roomId, socketId: socket.id }, "Failed to check moderator presence on join");
+            }
+            if (!isCurrentOp(socket.id, roomId, seq) || !socket.connected) return;
+        }
+        const isCountedGuest = room.active && role === "guest" && !isRoomOwner && !isRoomModerator;
 
         let state = rooms.get(roomId);
         if (!state) {

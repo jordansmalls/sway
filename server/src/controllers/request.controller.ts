@@ -6,6 +6,9 @@ import { ownedRequestFilter, transitionRequestStatus, undoRequestPlaying as undo
 import Room from "../models/room.model.js";
 import Request from "../models/request.model.js";
 import { resolveRequestTrack } from "../services/request-track.js";
+import { isAcceptedModeratorOrOwner } from "../services/room-access.js";
+import { emitRequestBoothMeta } from "../services/moderator-socket.js";
+import { hasModeratorsFlag } from "../middlewares/feature-flag.middleware.js";
 import { logger, trackEvent } from "../config/logger.js";
 
 /** The slice of the socket.io server the controllers emit through; tests pass a stub. */
@@ -345,6 +348,113 @@ export const deleteRequest = async (req: ExpressRequest<{ requestId: string }>, 
     }
 };
 
+const MAX_BOOTH_NOTE_LENGTH = 200;
+
+/**
+ * @desc    Update private booth note and/or priority flag on a song request
+ * @route   PUT /api/requests/:requestId/booth-note
+ * @access  PRIVATE (room host or accepted moderator)
+ */
+export const updateRequestBoothMeta = async (
+    req: ExpressRequest<{ requestId: string }>,
+    res: Response,
+    next: NextFunction,
+) => {
+    const { requestId } = req.params;
+    const { boothNote, boothFlagged } = req.body ?? {};
+
+    try {
+        if (boothNote === undefined && boothFlagged === undefined) {
+            return res.status(400).json({
+                success: false,
+                error: "Invalid Credentials: missing booth metadata",
+                message: "Provide a booth note or priority flag to update.",
+            });
+        }
+
+        if (boothFlagged !== undefined && typeof boothFlagged !== "boolean") {
+            return res.status(400).json({
+                success: false,
+                error: "Invalid Credentials: invalid boothFlagged",
+                message: "Priority flag must be true or false.",
+            });
+        }
+
+        let normalizedNote: string | null | undefined;
+        if (boothNote !== undefined) {
+            if (boothNote === null) {
+                normalizedNote = null;
+            } else if (typeof boothNote === "string") {
+                const trimmed = boothNote.trim();
+                if (trimmed.length > MAX_BOOTH_NOTE_LENGTH) {
+                    return res.status(400).json({
+                        success: false,
+                        error: "Invalid Credentials: booth note too long",
+                        message: `Booth notes cannot exceed ${MAX_BOOTH_NOTE_LENGTH} characters.`,
+                    });
+                }
+                normalizedNote = trimmed.length > 0 ? trimmed : null;
+            } else {
+                return res.status(400).json({
+                    success: false,
+                    error: "Invalid Credentials: invalid boothNote",
+                    message: "Booth note must be text.",
+                });
+            }
+        }
+
+        const filter = await ownedRequestFilter(requestId, req.user!.id);
+        const update: {
+            boothNote?: string | null;
+            boothNoteBy?: string | null;
+            boothFlagged?: boolean;
+        } = {};
+        if (normalizedNote !== undefined) {
+            update.boothNote = normalizedNote;
+            update.boothNoteBy = normalizedNote
+                ? req.user!.username || "Booth"
+                : null;
+        }
+        if (boothFlagged !== undefined) {
+            update.boothFlagged = boothFlagged;
+        }
+
+        const updated = await Request.findOneAndUpdate(
+            filter,
+            { $set: update },
+            { returnDocument: "after" },
+        )
+            .select("_id roomId +boothNote +boothNoteBy +boothFlagged")
+            .lean();
+
+        if (!updated) {
+            return res.status(404).json({
+                success: false,
+                error: "Resource not found",
+                message: "Request not found.",
+            });
+        }
+
+        const boothMeta = {
+            roomId: String(updated.roomId),
+            requestId: String(updated._id),
+            boothNote: updated.boothNote ?? null,
+            boothNoteBy: updated.boothNoteBy ?? null,
+            boothFlagged: Boolean(updated.boothFlagged),
+        };
+
+        res.locals.roomId = boothMeta.roomId;
+        emitRequestBoothMeta(updated.roomId, boothMeta);
+
+        return res.status(200).json({
+            success: true,
+            boothMeta,
+        });
+    } catch (err) {
+        next(err);
+    }
+};
+
 /**
  * @desc    Fetch Room Requests
  * @route   GET /api/requests/:roomId/requests
@@ -366,7 +476,11 @@ export const fetchRoomRequests = async (req: ExpressRequest<{ roomId: string }>,
         const filter: RoomRequestsFilter = scope === "active"
             ? { roomId, status: { $in: ["pending", "playing"] } }
             : { roomId };
-        const requests = await listRoomRequests(filter, req.cookies.sway_guest);
+        const includeBoothMeta =
+            req.user && hasModeratorsFlag(req.user)
+                ? await isAcceptedModeratorOrOwner(roomId, req.user._id)
+                : false;
+        const requests = await listRoomRequests(filter, req.cookies.sway_guest, includeBoothMeta);
         if (!requests) {
             return res.status(404).json({
                 success: false,
@@ -453,7 +567,15 @@ export const filterRequests = async (req: ExpressRequest<{ roomId: string }>, re
             });
         }
 
-        const requests = await listRoomRequests(isRequestStatus(status) ? { roomId, status } : { roomId }, req.cookies.sway_guest);
+        const includeBoothMeta =
+            req.user && hasModeratorsFlag(req.user)
+                ? await isAcceptedModeratorOrOwner(roomId, req.user._id)
+                : false;
+        const requests = await listRoomRequests(
+            isRequestStatus(status) ? { roomId, status } : { roomId },
+            req.cookies.sway_guest,
+            includeBoothMeta,
+        );
         if (!requests) {
             return res.status(404).json({
                 success: false,
@@ -487,10 +609,18 @@ const isRequestStatus = (value: unknown): value is RequestStatus => validStatuse
  * Guests poll this, so the three reads run in parallel (one database round trip of latency instead of three),
  * the room check skips the stored QR image, and rows come back as plain objects instead of Mongoose documents.
  */
-async function listRoomRequests(filter: RoomRequestsFilter, guestId: string) {
+async function listRoomRequests(
+    filter: RoomRequestsFilter,
+    guestId: string,
+    includeBoothMeta = false,
+) {
+    const requestQuery = Request.find(filter).sort({ votes: -1, createdAt: 1, _id: 1 });
+    if (includeBoothMeta) {
+        requestQuery.select("+boothNote +boothNoteBy +boothFlagged");
+    }
     const [room, requests, votes] = await Promise.all([
         Room.exists({ _id: filter.roomId }),
-        Request.find(filter).sort({ votes: -1, createdAt: 1, _id: 1 }).lean(),
+        requestQuery.lean(),
         Vote.find({ roomId: filter.roomId, guestId }).select("requestId").lean(),
     ]);
     if (!room) return null;
@@ -500,6 +630,13 @@ async function listRoomRequests(filter: RoomRequestsFilter, guestId: string) {
         playedAt: null,
         completedAt: null,
         ...request,
+        ...(includeBoothMeta
+            ? {
+                  boothNote: request.boothNote ?? null,
+                  boothNoteBy: request.boothNoteBy ?? null,
+                  boothFlagged: Boolean(request.boothFlagged),
+              }
+            : {}),
         hasVoted: voted.has(String(request._id)),
     }));
 }

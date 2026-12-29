@@ -5,6 +5,7 @@ import validator from "validator";
 import { userHasActiveRoom } from "../utils/user.has.active.room";
 import { isDuplicateKeyError } from "../utils/is.duplicate.key.error";
 import { trackEvent } from "../config/logger";
+import { serializeFeatureFlags } from "../middlewares/feature-flag.middleware";
 
 /**
  * @desc    Create user account
@@ -13,7 +14,7 @@ import { trackEvent } from "../config/logger";
  */
 
 export const createUserAccount = async (req: Request, res: Response) => {
-    const { email, password } = req.body;
+    const { email, password, accountRole } = req.body;
 
     try {
         if (!email || !password) {
@@ -23,6 +24,24 @@ export const createUserAccount = async (req: Request, res: Response) => {
                 message: "Both email and password fields are required!",
             });
         }
+
+        if (accountRole !== undefined && accountRole !== "dj" && accountRole !== "moderator") {
+            return res.status(400).json({
+                success: false,
+                error: "Invalid Credentials: invalid account role",
+                message: "Account type must be either DJ or Moderator.",
+            });
+        }
+
+        if (accountRole === "moderator") {
+            return res.status(403).json({
+                success: false,
+                error: "Forbidden: feature not enabled",
+                message: "Moderator accounts are currently behind a feature flag.",
+            });
+        }
+
+        const resolvedRole: "dj" | "moderator" = "dj";
 
         // email validation
         if (!validator.isEmail(email)) {
@@ -57,6 +76,7 @@ export const createUserAccount = async (req: Request, res: Response) => {
         const user = await User.create({
             email: email.toLowerCase(),
             password,
+            accountRole: resolvedRole,
         });
 
         if (!user) {
@@ -68,7 +88,7 @@ export const createUserAccount = async (req: Request, res: Response) => {
         }
 
         generateToken(res, user._id.toString(), user.sessionVersion);
-        trackEvent("user_signed_up", undefined, { userId: String(user._id) });
+        trackEvent("user_signed_up", { accountRole: user.accountRole ?? "dj" }, { userId: String(user._id) });
 
         return res.status(201).json({
             success: true,
@@ -79,6 +99,8 @@ export const createUserAccount = async (req: Request, res: Response) => {
                 plan: user.plan ?? "free",
                 hasActiveRoom: await userHasActiveRoom(user._id),
                 hasUsername: user.hasUsername,
+                accountRole: user.accountRole ?? "dj",
+                featureFlags: serializeFeatureFlags(user),
                 createdAt: user.createdAt,
                 updatedAt: user.updatedAt,
             },
@@ -185,6 +207,8 @@ export const createUsername = async (req: Request, res: Response) => {
                 plan: updatedUser.plan ?? "free",
                 hasActiveRoom: await userHasActiveRoom(updatedUser._id),
                 hasUsername: updatedUser.hasUsername,
+                accountRole: updatedUser.accountRole ?? "dj",
+                featureFlags: serializeFeatureFlags(updatedUser),
                 createdAt: updatedUser.createdAt,
                 updatedAt: updatedUser.updatedAt,
             },
@@ -326,6 +350,8 @@ export const loginUserAccount = async (req: Request, res: Response) => {
                     plan: user.plan ?? "free",
                     hasActiveRoom: await userHasActiveRoom(user._id),
                     hasUsername: user.hasUsername,
+                    accountRole: user.accountRole ?? "dj",
+                    featureFlags: serializeFeatureFlags(user),
                     createdAt: user.createdAt,
                     updatedAt: user.updatedAt,
                 },

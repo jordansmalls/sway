@@ -3,6 +3,8 @@ import Room from "../models/room.model";
 import User from "../models/user.model";
 import RoomRecap from "../models/room-recap.model";
 import RoomVisit from "../models/room-visit.model";
+import RoomModerator from "../models/room-moderator.model";
+import ModeratorMessage from "../models/moderator-message.model";
 import { getUniqueRoomCode } from "../utils/generate.room.code";
 import mongoose, { isObjectIdOrHexString } from "mongoose";
 import { emitRoomEnded, emitRoomUpdated } from "./request.controller";
@@ -23,6 +25,9 @@ import {
     recordUsageEvent,
 } from "../services/usage.service";
 import { clearRoomPresence, getLiveGuestCount } from "../services/room-presence";
+import { clearBoothPresence } from "../services/booth-presence";
+import { getRoomViewerRole } from "../services/room-access";
+import { hasModeratorsFlag } from "../middlewares/feature-flag.middleware";
 import { trackEvent } from "../config/logger";
 import type { NextFunction, Request as ExpressRequest, Response } from "express";
 
@@ -148,6 +153,15 @@ export const createRoom = async (req: ExpressRequest, res: Response) => {
     const { roomName, roomDescription, allowExplicit } = req.body;
 
     try {
+        if (hasModeratorsFlag(req.user) && req.user!.accountRole === "moderator") {
+            return res.status(403).json({
+                success: false,
+                error: "Forbidden: moderator account",
+                message:
+                    "Moderator accounts cannot create rooms. Switch to a DJ account in Settings to host rooms.",
+            });
+        }
+
         if (!roomName || !roomDescription) {
             return res.status(400).json({
                 success: false,
@@ -450,6 +464,7 @@ export const endRoom = async (req: ExpressRequest, res: Response, next: NextFunc
         );
 
         clearRoomPresence(String(ended._id));
+        clearBoothPresence(String(ended._id));
         emitRoomEnded(roomId);
         trackEvent("room_ended", undefined, { roomId: String(ended._id) });
 
@@ -529,7 +544,10 @@ export const deleteRoom = async (req: ExpressRequest<{ roomId: string }>, res: R
         await Vote.deleteMany({ roomId: room._id });
         await RoomRecap.deleteOne({ roomId: room._id });
         await RoomVisit.deleteMany({ roomId: room._id });
+        await RoomModerator.deleteMany({ roomId: room._id });
+        await ModeratorMessage.deleteMany({ roomId: room._id });
         clearRoomPresence(String(room._id));
+        clearBoothPresence(String(room._id));
         trackEvent("room_deleted", undefined, { roomId: String(room._id) });
 
         // return success response
@@ -568,7 +586,13 @@ export const fetchRoomDetails = async (req: ExpressRequest<{ roomCode: string }>
                 message: "Room not found!",
             });
         } else {
-            const dj = await User.findById(room.roomCreator).select("username").lean();
+            const modsEnabled = hasModeratorsFlag(req.user);
+            const [dj, viewerRole] = await Promise.all([
+                User.findById(room.roomCreator).select("username").lean(),
+                req.user && modsEnabled
+                    ? getRoomViewerRole(room._id, req.user._id, room.roomCreator)
+                    : Promise.resolve(null),
+            ]);
             const liveGuests = room.active ? getLiveGuestCount(String(room._id)) : 0;
             const includeQr = String(req.query.includeQr ?? "").toLowerCase() !== "false";
             const roomDetails = {
@@ -578,6 +602,7 @@ export const fetchRoomDetails = async (req: ExpressRequest<{ roomCode: string }>
                 roomCode: room.roomCode,
                 roomCreator: room.roomCreator,
                 djUsername: dj?.username ?? null,
+                ...(modsEnabled ? { viewerRole } : {}),
                 // Stored images may still encode an old localhost URL.
                 ...(includeQr ? { roomQr: await generateRoomQr(room.roomCode) } : {}),
                 createdAt: room.createdAt,

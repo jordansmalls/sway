@@ -62,6 +62,17 @@ const userSchema = new mongoose.Schema(
             type: Boolean,
             default: false,
         },
+        accountRole: {
+            type: String,
+            enum: ["dj", "moderator"],
+            default: "dj",
+        },
+        featureFlags: {
+            moderators: {
+                type: Boolean,
+                default: false,
+            },
+        },
         admin: {
             type: Boolean,
             default: false,

@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tansta
 
 import type { AnalyticsSong, AnalyticsTotals } from "@/api/analytics"
 import { apiClient } from "@/api/client"
-import type { ApiMessageResponse, Room, User } from "@/api/types"
+import type { AccountRole, ApiMessageResponse, Room, User } from "@/api/types"
 import { identifyPostHogUser, resetPostHogUser } from "@/lib/posthog"
 import { disconnectSocket } from "@/lib/socket"
 
@@ -62,6 +62,7 @@ export type UpdateProfileInput = {
   email?: string
   // Required by the server when the email changes.
   currentPassword?: string
+  accountRole?: AccountRole
 }
 
 export type UpdatePasswordInput = {
@@ -186,6 +187,34 @@ export function useUpdateProfileMutation() {
 export function useUpdatePasswordMutation() {
   return useMutation({
     mutationFn: updatePassword,
+  })
+}
+
+type ToggleFeatureFlagResponse = {
+  success: true
+  enabled: boolean
+  message: string
+  user: User
+}
+
+export async function toggleFeatureFlag(code: string) {
+  const { data } = await apiClient.post<ToggleFeatureFlagResponse>(
+    "/api/users/feature-flags/toggle",
+    { code }
+  )
+  return data
+}
+
+export function useToggleFeatureFlagMutation() {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: toggleFeatureFlag,
+    onSuccess: ({ user }) => {
+      disconnectSocket()
+      queryClient.setQueryData(userKeys.me(), { success: true, user })
+      queryClient.invalidateQueries({ queryKey: userKeys.all })
+    },
   })
 }
 

@@ -1,6 +1,7 @@
 import { ensureGuestId } from "../middlewares/guest.middleware";
 import express from "express";
-import { protect } from "../middlewares/auth.middleware";
+import { optionalProtect, protect } from "../middlewares/auth.middleware";
+import { requireModeratorsFlag } from "../middlewares/feature-flag.middleware";
 import {
     createRoom,
     updateRoom,
@@ -16,6 +17,16 @@ import {
     fetchUserLatestRooms,
     fetchActiveRoomSummary,
 } from "../controllers/room.controller";
+import {
+    acceptRoomModeratorInvite,
+    declineRoomModeratorInvite,
+    fetchModeratedRooms,
+    fetchModeratorMessages,
+    inviteRoomModerator,
+    listRoomModerators,
+    removeRoomModerator,
+    sendModeratorMessage,
+} from "../controllers/moderator.controller";
 import { djLimiter } from "../middlewares/rate-limiters/dj.limiter";
 
 const router = express.Router();
@@ -56,6 +67,62 @@ router.get("/recent", protect, djLimiter, fetchUserLatestRooms);
 router.get("/active/summary", protect, djLimiter, fetchActiveRoomSummary);
 
 /**
+ * @desc    Fetch authenticated user's moderator invites and moderated rooms
+ * @route   GET /api/rooms/moderated
+ * @access  PRIVATE (feature-flagged)
+ */
+router.get("/moderated", protect, requireModeratorsFlag, djLimiter, fetchModeratedRooms);
+
+/**
+ * @desc    List a room's host and moderators
+ * @route   GET /api/rooms/:roomId/moderators
+ * @access  PRIVATE (feature-flagged)
+ */
+router.get("/:roomId/moderators", protect, requireModeratorsFlag, djLimiter, listRoomModerators);
+
+/**
+ * @desc    Invite a user by username to moderate an active room
+ * @route   POST /api/rooms/:roomId/moderators/invite
+ * @access  PRIVATE (feature-flagged)
+ */
+router.post("/:roomId/moderators/invite", protect, requireModeratorsFlag, djLimiter, inviteRoomModerator);
+
+/**
+ * @desc    Accept a pending moderator invite
+ * @route   POST /api/rooms/:roomId/moderators/accept
+ * @access  PRIVATE (feature-flagged)
+ */
+router.post("/:roomId/moderators/accept", protect, requireModeratorsFlag, djLimiter, acceptRoomModeratorInvite);
+
+/**
+ * @desc    Decline a pending moderator invite
+ * @route   POST /api/rooms/:roomId/moderators/decline
+ * @access  PRIVATE (feature-flagged)
+ */
+router.post("/:roomId/moderators/decline", protect, requireModeratorsFlag, djLimiter, declineRoomModeratorInvite);
+
+/**
+ * @desc    Remove a moderator or leave a room's moderator team
+ * @route   DELETE /api/rooms/:roomId/moderators/:moderatorUserId
+ * @access  PRIVATE (feature-flagged)
+ */
+router.delete("/:roomId/moderators/:moderatorUserId", protect, requireModeratorsFlag, djLimiter, removeRoomModerator);
+
+/**
+ * @desc    Fetch moderator chat messages for a room
+ * @route   GET /api/rooms/:roomId/messages
+ * @access  PRIVATE (feature-flagged)
+ */
+router.get("/:roomId/messages", protect, requireModeratorsFlag, djLimiter, fetchModeratorMessages);
+
+/**
+ * @desc    Send a moderator chat message in an active room
+ * @route   POST /api/rooms/:roomId/messages
+ * @access  PRIVATE (feature-flagged)
+ */
+router.post("/:roomId/messages", protect, requireModeratorsFlag, djLimiter, sendModeratorMessage);
+
+/**
  * @desc    Update Room Details
  * @route   PUT /api/rooms/:roomId
  * @access  PRIVATE
@@ -93,9 +160,9 @@ router.get("/:roomCode/qr.png", fetchRoomQrPng);
 /**
  * @desc    Fetch Room Details
  * @route   GET /api/rooms/:roomCode
- * @access  PUBLIC
+ * @access  PUBLIC (includes viewerRole when authenticated)
  */
-router.get("/:roomCode", ensureGuestId, fetchRoomDetails);
+router.get("/:roomCode", optionalProtect, ensureGuestId, fetchRoomDetails);
 
 /**
  * @desc    Fetch Room's Requests (with spotify links + URIs)

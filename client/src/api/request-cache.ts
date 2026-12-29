@@ -1,5 +1,5 @@
 import type { QueryClient } from "@tanstack/react-query"
-import type { RequestStatus, SongRequest } from "./types"
+import type { RequestBoothMeta, RequestStatus, SongRequest } from "./types"
 
 export type RequestsResponse = { success: true; requests: SongRequest[] }
 export type RequestAction = "vote" | "playing" | "played" | "delete" | "undo-playing"
@@ -68,7 +68,25 @@ export function upsertRequestInRoomCache(
   }
 
   const preservedHasVoted = request.hasVoted ?? existingInAll?.hasVoted ?? existingInActive?.hasVoted
-  const merged: SongRequest = { ...request, hasVoted: preservedHasVoted }
+  const preservedBoothNote =
+    request.boothNote !== undefined
+      ? request.boothNote
+      : (existingInAll?.boothNote ?? existingInActive?.boothNote)
+  const preservedBoothNoteBy =
+    request.boothNoteBy !== undefined
+      ? request.boothNoteBy
+      : (existingInAll?.boothNoteBy ?? existingInActive?.boothNoteBy)
+  const preservedBoothFlagged =
+    request.boothFlagged !== undefined
+      ? request.boothFlagged
+      : (existingInAll?.boothFlagged ?? existingInActive?.boothFlagged)
+  const merged: SongRequest = {
+    ...request,
+    hasVoted: preservedHasVoted,
+    ...(preservedBoothNote !== undefined ? { boothNote: preservedBoothNote } : {}),
+    ...(preservedBoothNoteBy !== undefined ? { boothNoteBy: preservedBoothNoteBy } : {}),
+    ...(preservedBoothFlagged !== undefined ? { boothFlagged: preservedBoothFlagged } : {}),
+  }
 
   if (allData !== undefined || (activeData === undefined && !queryClient.getQueryState(activeKey))) {
     queryClient.setQueryData<RequestsResponse>(allKey, (current) => ({
@@ -102,6 +120,29 @@ export function removeRequestFromRoomCache(queryClient: QueryClient, roomId: str
     queryClient.setQueryData<RequestsResponse>(key, (current) => current && ({
       ...current, requests: current.requests.filter((item) => item._id !== requestId),
     }))
+  }
+}
+
+export function patchRequestBoothMetaInCache(
+  queryClient: QueryClient,
+  meta: RequestBoothMeta
+) {
+  for (const key of [requestKeys.byRoom(meta.roomId), requestKeys.byRoom(meta.roomId, "active")] as const) {
+    queryClient.setQueryData<RequestsResponse>(key, (current) => {
+      if (!current) return current
+      let changed = false
+      const requests = current.requests.map((item) => {
+        if (item._id !== meta.requestId) return item
+        changed = true
+        return {
+          ...item,
+          boothNote: meta.boothNote,
+          boothNoteBy: meta.boothNoteBy,
+          boothFlagged: meta.boothFlagged,
+        }
+      })
+      return changed ? { ...current, requests } : current
+    })
   }
 }
 

@@ -78,6 +78,7 @@ export const router = createBrowserRouter(
       {/* protected routes */}
       <Route lazy={lazyDefault(() => import("./protected-route"))}>
         <Route path="/username" lazy={lazyDefault(() => import("../pages/auth/CreateUsername"))} />
+        <Route path="/settings/flag" lazy={lazyDefault(() => import("../pages/Flag"))} />
         <Route lazy={lazyAppLayout}>
           <Route path="/dashboard" lazy={lazyDefault(() => import("@/pages/Dashboard"))} />
           <Route

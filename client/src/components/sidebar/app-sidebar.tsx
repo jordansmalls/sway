@@ -13,11 +13,13 @@ import {
   ListMusic,
   Plus,
   Settings,
+  ShieldCheck,
   Trash2,
   User as UserIcon,
 } from "lucide-react"
 
 import { getApiErrorMessage } from "@/api/client"
+import { useModeratedRoomsQuery } from "@/api/moderators"
 import { useDeleteRoomMutation, useLatestRoomsQuery } from "@/api/rooms"
 import { useAccountUsageQuery } from "@/api/usage"
 import type { User } from "@/api/types"
@@ -59,6 +61,7 @@ import { NavUser } from "./nav-user"
 import { SwayLogo } from "@/components/sway-logo"
 import { useDemoSession } from "@/components/demo/demo-context"
 import { roomExperiencePath } from "@/lib/demo-session"
+import { hasModeratorsFeature } from "@/lib/feature-flags"
 
 type AppSidebarProps = React.ComponentProps<typeof Sidebar> & {
   user?: User | null
@@ -72,13 +75,22 @@ export function AppSidebar({
 }: AppSidebarProps) {
   const demo = useDemoSession()
   const location = useLocation()
+  const modsEnabled = !demo && hasModeratorsFeature(user)
+  const isModeratorAccount = modsEnabled && user?.accountRole === "moderator"
   const hasActiveRoom = Boolean(user?.hasActiveRoom)
-  const latestRoomsQuery = useLatestRoomsQuery({ enabled: Boolean(user?._id) })
+  const latestRoomsQuery = useLatestRoomsQuery({
+    enabled: Boolean(user?._id) && !isModeratorAccount,
+  })
   const latestRooms = latestRoomsQuery.data?.latestRooms ?? []
   const usageQuery = useAccountUsageQuery("30d", {
-    enabled: !demo && Boolean(user?._id),
+    enabled: !demo && Boolean(user?._id) && !isModeratorAccount,
   })
   const accountUsage = usageQuery.data?.usage
+  const moderatedRoomsQuery = useModeratedRoomsQuery({
+    enabled: Boolean(user?._id) && modsEnabled,
+  })
+  const moderatedActiveRooms = moderatedRoomsQuery.data?.activeRooms ?? []
+  const pendingInviteCount = moderatedRoomsQuery.data?.invites.length ?? 0
   const deleteRoomMutation = useDeleteRoomMutation()
   const [roomToDelete, setRoomToDelete] = React.useState<{
     _id: string
@@ -90,6 +102,14 @@ export function AppSidebar({
     { label: "DJ room", icon: Folder, iconClassName: "text-violet-500 dark:text-icon-gold", to: `/demo/room/admin/${demo.room.roomCode}`, active: location.pathname.includes("/admin/") },
     { label: "Guest view", icon: Eye, iconClassName: "text-blue-500 dark:text-icon-gray", to: `/demo/room/${demo.room.roomCode}`, active: false },
     { label: "Tracklist", icon: ListMusic, iconClassName: "text-pink-500 dark:text-icon-indigo", to: `/demo/${demo.room.roomCode}/tracklist`, active: false },
+  ] : isModeratorAccount ? [
+    {
+      label: "Dashboard",
+      icon: ShieldCheck,
+      iconClassName: "text-violet-500 dark:text-icon-gold",
+      to: "/dashboard",
+      active: location.pathname === "/dashboard",
+    },
   ] : [
     {
       label: "Dashboard",
@@ -189,6 +209,7 @@ export function AppSidebar({
           </SidebarGroupContent>
         </SidebarGroup>
 
+        {!isModeratorAccount && (
         <SidebarGroup className="mt-2 p-0">
           <div className="flex items-center justify-between px-2 py-1">
             <SidebarGroupLabel className="h-auto px-0 text-[10px] font-medium uppercase tracking-[0.14em]">
@@ -302,6 +323,57 @@ export function AppSidebar({
             </SidebarMenu>
           </SidebarGroupContent>
         </SidebarGroup>
+        )}
+
+        {modsEnabled && (isModeratorAccount || moderatedActiveRooms.length > 0 || pendingInviteCount > 0) && (
+          <SidebarGroup className="mt-2 p-0">
+            <div className="flex items-center justify-between px-2 py-1">
+              <SidebarGroupLabel className="h-auto px-0 text-[10px] font-medium uppercase tracking-[0.14em]">
+                Moderating
+              </SidebarGroupLabel>
+              {pendingInviteCount > 0 && (
+                <span className="rounded-full bg-violet-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-violet-600 dark:text-violet-300">
+                  {pendingInviteCount} invite{pendingInviteCount === 1 ? "" : "s"}
+                </span>
+              )}
+            </div>
+            <SidebarGroupContent>
+              <SidebarMenu>
+                {moderatedActiveRooms.length > 0 ? (
+                  moderatedActiveRooms.map((room) => {
+                    const modRoomPath = `/room/admin/${room.roomCode}`
+                    return (
+                      <SidebarMenuItem key={room._id}>
+                        <SidebarMenuButton
+                          asChild
+                          isActive={location.pathname.toLowerCase() === modRoomPath.toLowerCase()}
+                          className="h-8"
+                        >
+                          <Link to={modRoomPath}>
+                            <ShieldCheck className="size-3.5 text-violet-500 dark:text-icon-gold" />
+                            <span className="truncate">{room.roomName}</span>
+                            <span className="ml-auto flex shrink-0 items-center gap-1 text-[9px] font-semibold uppercase tracking-wide text-emerald-600 dark:text-emerald-400">
+                              <span className="size-1.5 animate-pulse rounded-full bg-emerald-500" />
+                              Live
+                            </span>
+                          </Link>
+                        </SidebarMenuButton>
+                      </SidebarMenuItem>
+                    )
+                  })
+                ) : (
+                  <SidebarMenuItem>
+                    <div className="px-2 py-1.5 text-xs text-muted-foreground">
+                      {pendingInviteCount > 0
+                        ? "Open Dashboard to accept your invite."
+                        : "No active moderated rooms."}
+                    </div>
+                  </SidebarMenuItem>
+                )}
+              </SidebarMenu>
+            </SidebarGroupContent>
+          </SidebarGroup>
+        )}
       </SidebarContent>
 
       <SidebarFooter className="px-2 pb-3">

@@ -5,6 +5,8 @@ import User from "../models/user.model.js";
 import Room from "../models/room.model.js";
 import config from "../config/config.js";
 import { enrichLog } from "../config/logger.js";
+import { isAcceptedModeratorOrOwner } from "../services/room-access.js";
+import { hasModeratorsFlag } from "./feature-flag.middleware.js";
 
 type SessionUser = NonNullable<Awaited<ReturnType<typeof resolveSession>>["user"]>;
 
@@ -84,15 +86,20 @@ const optionalProtect = async (req: Request, _res: Response, next: NextFunction)
 };
 
 /**
- * For public routes that take a `roomId` body: marks a signed-in DJ adding to their own room, so
- * guest limits can step aside. Never rejects; anyone else continues as a guest.
+ * For public routes that take a `roomId` body: marks a signed-in DJ or accepted room moderator
+ * adding to the room, so guest limits can step aside. Never rejects; anyone else continues as a guest.
  */
 const identifyRoomOwner = async (req: Request, res: Response, next: NextFunction) => {
     const token = req.cookies?.jwt;
     const roomId = req.body?.roomId;
     if (typeof token === "string" && token && typeof roomId === "string" && Types.ObjectId.isValid(roomId)) {
         const { user } = await resolveSession(token);
-        if (user && await Room.exists({ _id: roomId, roomCreator: user._id })) {
+        const authorized = user
+            ? hasModeratorsFlag(user)
+                ? await isAcceptedModeratorOrOwner(roomId, user._id)
+                : Boolean(await Room.exists({ _id: roomId, roomCreator: user._id }))
+            : false;
+        if (user && authorized) {
             req.user = user;
             res.locals.roomOwner = true;
             enrichLog({ userId: String(user._id), roomOwner: true });

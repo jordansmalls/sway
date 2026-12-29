@@ -1,9 +1,18 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { Play, RotateCcw, Check, Trash2, Music, ThumbsUp, PackageOpen, History } from 'lucide-react';
+import { Play, RotateCcw, Check, Trash2, Music, ThumbsUp, PackageOpen, History, Star, StickyNote } from 'lucide-react';
 import { useParams } from 'react-router-dom';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip';
 import { cn } from '@/lib/utils';
 import { formatTimeOfDay } from '@/lib/format';
@@ -13,6 +22,8 @@ import { toast } from 'sonner';
 import { getApiErrorMessage } from '@/api/client';
 import { useDemoSession } from '@/components/demo/demo-context';
 import { useRoomDetailsQuery } from '@/api/rooms';
+import { useCurrentUser } from '@/api/users';
+import { hasModeratorsFeature } from '@/lib/feature-flags';
 import { useLibraryMatchQuery, type LibraryMatchEntry, type LibraryMatchTrackQuery } from '@/api/library';
 import {
   sortRequestsForQueue,
@@ -21,6 +32,7 @@ import {
   useRemoveRequestMutation,
   useRequestsByRoomQuery,
   useUndoRequestPlayingMutation,
+  useUpdateRequestBoothMetaMutation,
 } from '@/api/requests';
 import type { RequestStatus, SongRequest } from '@/api/types';
 import { InCrateBadge } from './in-crate-badge';
@@ -93,6 +105,9 @@ interface AdminRequestRowProps {
   onMarkAsPlaying: (requestId: string) => void;
   onMarkAsPlayed: (requestId: string) => void;
   onDeleteRequest: (requestId: string) => void;
+  onToggleFlag: (request: SongRequest) => void;
+  onEditNote: (request: SongRequest) => void;
+  showBoothTools: boolean;
   actionPending: boolean;
   crateMatch?: LibraryMatchEntry;
   hasLibrary: boolean;
@@ -105,6 +120,9 @@ const AdminRequestRow = ({
   onMarkAsPlaying,
   onMarkAsPlayed,
   onDeleteRequest,
+  onToggleFlag,
+  onEditNote,
+  showBoothTools,
   actionPending,
   crateMatch,
   hasLibrary,
@@ -113,9 +131,15 @@ const AdminRequestRow = ({
     request.status === 'played'
       ? formatTimeOfDay(request.playedAt) || formatTimeOfDay(request.updatedAt)
       : '';
+  const isFlagged = showBoothTools && Boolean(request.boothFlagged);
 
   return (
-    <div className="grid grid-cols-[2.75rem_minmax(0,1fr)] items-center gap-x-3 gap-y-3 border-b px-3 py-3 last:border-b-0 sm:flex sm:px-4">
+    <div
+      className={cn(
+        'grid grid-cols-[2.75rem_minmax(0,1fr)] items-center gap-x-3 gap-y-3 border-b px-3 py-3 last:border-b-0 sm:flex sm:px-4',
+        isFlagged && 'border-l-2 border-l-amber-500 bg-amber-500/[0.05]'
+      )}
+    >
       <span className="hidden w-4 shrink-0 text-sm text-muted-foreground sm:block">
         {index + 1}
       </span>
@@ -158,9 +182,27 @@ const AdminRequestRow = ({
             {playedTime ? `Played at ${playedTime}` : null}
           </div>
         )}
+        {showBoothTools && request.boothNote && (
+          <div className="mt-1 inline-flex max-w-full items-center gap-1.5 rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-xs text-amber-800 dark:text-amber-200">
+            <StickyNote className="size-3 shrink-0" />
+            <span className="truncate">
+              {request.boothNoteBy ? `@${request.boothNoteBy}: ` : ''}
+              {request.boothNote}
+            </span>
+          </div>
+        )}
       </div>
 
       <div className="col-span-2 flex min-w-0 flex-wrap items-center gap-2 sm:contents">
+        {isFlagged && (
+          <Badge
+            variant="outline"
+            className="shrink-0 gap-1 rounded-full border-amber-400/50 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-300"
+          >
+            <Star className="size-3 fill-current" />
+            Priority
+          </Badge>
+        )}
         <Badge
           variant="outline"
           className={cn(
@@ -179,6 +221,54 @@ const AdminRequestRow = ({
         </div>
 
         <div className="ml-auto flex shrink-0 items-center gap-1 sm:ml-0">
+          {showBoothTools && (
+            <>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    variant="outline"
+                    size="icon-sm"
+                    onClick={() => onToggleFlag(request)}
+                    disabled={actionPending}
+                    aria-label={isFlagged ? 'Remove priority flag' : 'Flag as priority'}
+                    className={cn(
+                      'rounded-lg',
+                      isFlagged
+                        ? 'border-amber-400/60 bg-amber-500/10 text-amber-600 hover:bg-amber-500/20 dark:text-amber-300'
+                        : 'text-muted-foreground hover:text-amber-600'
+                    )}
+                  >
+                    <Star className={cn('size-4', isFlagged && 'fill-current')} />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>
+                  <p>{isFlagged ? 'Remove priority flag' : 'Flag as priority for booth'}</p>
+                </TooltipContent>
+              </Tooltip>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    variant="outline"
+                    size="icon-sm"
+                    onClick={() => onEditNote(request)}
+                    disabled={actionPending}
+                    aria-label={request.boothNote ? 'Edit booth note' : 'Add booth note'}
+                    className={cn(
+                      'rounded-lg',
+                      request.boothNote
+                        ? 'border-violet-400/50 bg-violet-500/10 text-violet-600 dark:text-violet-300'
+                        : 'text-muted-foreground'
+                    )}
+                  >
+                    <StickyNote className="size-4" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>
+                  <p>{request.boothNote ? 'Edit private booth note' : 'Add private booth note'}</p>
+                </TooltipContent>
+              </Tooltip>
+            </>
+          )}
           {['pending', 'played'].includes(request.status) && (
             <Tooltip>
               <TooltipTrigger asChild>
@@ -246,6 +336,8 @@ const AdminRequestRow = ({
 
 const RequestListAdmin: React.FC = () => {
   const demo = useDemoSession();
+  const user = useCurrentUser();
+  const modsEnabled = !demo && hasModeratorsFeature(user);
   const { roomCode: rawRoomCode } = useParams<{ roomCode: string }>();
   const roomCode = rawRoomCode?.toUpperCase() || '';
 
@@ -256,9 +348,13 @@ const RequestListAdmin: React.FC = () => {
   const markPlayedMutation = useMarkRequestPlayedMutation();
   const removeRequestMutation = useRemoveRequestMutation();
   const undoPlayingMutation = useUndoRequestPlayingMutation();
+  const updateBoothMetaMutation = useUpdateRequestBoothMetaMutation();
   const inFlightRef = useRef(new Set<string>());
   const [pendingIds, setPendingIds] = useState<ReadonlySet<string>>(new Set());
   const [activeTab, setActiveTab] = useState<AdminRequestTab>('queue');
+  const [flaggedOnly, setFlaggedOnly] = useState(false);
+  const [noteTarget, setNoteTarget] = useState<SongRequest | null>(null);
+  const [noteDraft, setNoteDraft] = useState('');
   const queueTabRef = useRef<HTMLButtonElement>(null);
   const playedTabRef = useRef<HTMLButtonElement>(null);
 
@@ -389,6 +485,42 @@ const RequestListAdmin: React.FC = () => {
       }
     });
 
+  const handleToggleFlag = (request: SongRequest) =>
+    runRowAction(request._id, async () => {
+      try {
+        await updateBoothMetaMutation.mutateAsync({
+          requestId: request._id,
+          boothFlagged: !request.boothFlagged,
+        });
+      } catch (error) {
+        toast.error("Couldn't update priority flag", {
+          description: getApiErrorMessage(error, 'Please try again.'),
+        });
+      }
+    });
+
+  const handleOpenNoteDialog = (request: SongRequest) => {
+    setNoteTarget(request);
+    setNoteDraft(request.boothNote ?? '');
+  };
+
+  const handleSaveNote = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!noteTarget) return;
+    try {
+      await updateBoothMetaMutation.mutateAsync({
+        requestId: noteTarget._id,
+        boothNote: noteDraft.trim() || null,
+      });
+      toast.success(noteDraft.trim() ? 'Booth note saved' : 'Booth note cleared');
+      setNoteTarget(null);
+    } catch (error) {
+      toast.error("Couldn't save booth note", {
+        description: getApiErrorMessage(error, 'Please try again.'),
+      });
+    }
+  };
+
   const { activeRequests, playedRequests } = useMemo(() => {
     const active: SongRequest[] = [];
     const played: SongRequest[] = [];
@@ -407,7 +539,18 @@ const RequestListAdmin: React.FC = () => {
     };
   }, [requestsQuery.data?.requests]);
 
-  const visibleRequests = activeTab === 'queue' ? activeRequests : playedRequests;
+  const flaggedActiveCount = useMemo(
+    () => activeRequests.filter((item) => item.boothFlagged).length,
+    [activeRequests]
+  );
+
+  const effectiveFlaggedOnly = activeTab === 'queue' && flaggedOnly && flaggedActiveCount > 0;
+  const visibleRequests =
+    activeTab === 'queue'
+      ? effectiveFlaggedOnly
+        ? activeRequests.filter((item) => item.boothFlagged)
+        : activeRequests
+      : playedRequests;
 
   const firstPendingId = useMemo(
     () => activeRequests.find((item) => item.status === 'pending')?._id,
@@ -505,6 +648,19 @@ const RequestListAdmin: React.FC = () => {
             </span>
           </button>
         </div>
+
+        {modsEnabled && activeTab === 'queue' && flaggedActiveCount > 0 && (
+          <Button
+            type="button"
+            size="sm"
+            variant={effectiveFlaggedOnly ? 'secondary' : 'outline'}
+            onClick={() => setFlaggedOnly((prev) => !prev)}
+            className="h-8 gap-1.5 text-xs"
+          >
+            <Star className={cn('size-3.5 text-amber-500', effectiveFlaggedOnly && 'fill-amber-500')} />
+            Priority ({flaggedActiveCount})
+          </Button>
+        )}
       </div>
 
       <div
@@ -574,6 +730,9 @@ const RequestListAdmin: React.FC = () => {
                   onMarkAsPlaying={handleMarkAsPlaying}
                   onMarkAsPlayed={handleMarkAsPlayed}
                   onDeleteRequest={handleDeleteRequest}
+                  onToggleFlag={handleToggleFlag}
+                  onEditNote={handleOpenNoteDialog}
+                  showBoothTools={modsEnabled}
                   actionPending={pendingIds.has(request._id)}
                 />
               ))}
@@ -581,6 +740,62 @@ const RequestListAdmin: React.FC = () => {
           </ScrollArea>
         )}
       </div>
+
+      <Dialog
+        open={noteTarget !== null}
+        onOpenChange={(open) => {
+          if (!open && !updateBoothMetaMutation.isPending) {
+            setNoteTarget(null);
+          }
+        }}
+      >
+        <DialogContent className="sm:max-w-md">
+          <form onSubmit={handleSaveNote}>
+            <DialogHeader>
+              <DialogTitle>Private Booth Note</DialogTitle>
+              <DialogDescription>
+                {noteTarget
+                  ? `Leave a private cue note for "${noteTarget.track.title}". Only the host and accepted moderators can see this.`
+                  : 'Visible only to the host and accepted moderators.'}
+              </DialogDescription>
+            </DialogHeader>
+            <div className="py-4">
+              <Input
+                value={noteDraft}
+                onChange={(event) => setNoteDraft(event.target.value)}
+                placeholder="e.g. Birthday table VIP, MC shoutout before drop"
+                maxLength={200}
+                autoFocus
+                disabled={updateBoothMetaMutation.isPending}
+              />
+            </div>
+            <DialogFooter className="gap-2 sm:gap-0">
+              {noteTarget?.boothNote && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  disabled={updateBoothMetaMutation.isPending}
+                  onClick={() => setNoteDraft('')}
+                  className="mr-auto text-xs text-muted-foreground"
+                >
+                  Clear note
+                </Button>
+              )}
+              <Button
+                type="button"
+                variant="outline"
+                disabled={updateBoothMetaMutation.isPending}
+                onClick={() => setNoteTarget(null)}
+              >
+                Cancel
+              </Button>
+              <Button type="submit" disabled={updateBoothMetaMutation.isPending}>
+                {updateBoothMetaMutation.isPending ? 'Saving...' : 'Save Note'}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 };

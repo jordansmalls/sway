@@ -1,16 +1,20 @@
-import { useRef } from 'react';
+import { useRef, useState } from 'react';
 import { useRoomDetailsQuery } from '../../api';
 import { useCurrentUserQuery } from '../../api/users';
 import { useParams, Navigate, useNavigate } from 'react-router-dom';
 import { ShareDialog } from '../../components/dialogs/share-dialog';
 import { EditRoomDialog } from '../../components/dialogs/edit-room-dialog';
 import EndRoomDialog from '../../components/dialogs/end-room-dialog';
+import { ModeratorsDialog } from '../../components/dialogs/moderators-dialog';
 import RequestDialogAdmin from '../../components/dialogs/request-dialog-admin';
 import RequestListAdmin from '../../components/rooms/request-list-admin';
+import { BoothTeamBar } from '../../components/rooms/booth-team-bar';
+import { ModeratorChat } from '../../components/rooms/moderator-chat';
 import { useRoomRealtime } from '@/hooks/use-room-realtime';
+import { useRoomModeratorRealtime } from '@/hooks/use-moderator-realtime';
 import { toast } from 'sonner';
 import { Button } from '../../components/ui/button';
-import { Folder, MonitorUp, SquareArrowOutUpRight } from 'lucide-react';
+import { Folder, MonitorUp, ShieldCheck, SquareArrowOutUpRight } from 'lucide-react';
 
 
 
@@ -23,6 +27,7 @@ import { AppLoading } from '@/components/app-loading';
 import { RecommendedTracks } from '@/components/rooms/recommended-tracks';
 import { useDemoSession } from '@/components/demo/demo-context';
 import { roomExperiencePath } from '@/lib/demo-session';
+import { hasModeratorsFeature } from '@/lib/feature-flags';
 
 
 const RoomAdmin = () => {
@@ -45,6 +50,26 @@ const RoomAdmin = () => {
   const room = roomData?.roomDetails;
   const user = userData?.user;
   const redirectedToEndedRef = useRef(false);
+  const [chatOpen, setChatOpen] = useState(false);
+  const [unreadChatCount, setUnreadChatCount] = useState(0);
+
+  const modsEnabled = !demo && hasModeratorsFeature(user);
+  const roomCreatorId =
+    typeof room?.roomCreator === 'string'
+      ? room.roomCreator
+      : room?.roomCreator?._id;
+  const isOwner = Boolean(
+    user && room && (roomCreatorId === user._id || (modsEnabled && room.viewerRole === 'owner'))
+  );
+  const isModerator = Boolean(modsEnabled && !isOwner && room?.viewerRole === 'moderator');
+  const hasBoothAccess = isOwner || isModerator;
+
+  const handleChatOpenChange = (nextOpen: boolean) => {
+    setChatOpen(nextOpen);
+    if (nextOpen) {
+      setUnreadChatCount(0);
+    }
+  };
 
   const navigateToEnded = () => {
     if (redirectedToEndedRef.current) return;
@@ -53,7 +78,7 @@ const RoomAdmin = () => {
       state: {
         isDj: true,
         roomName: room?.roomName,
-        djUsername: user?.username ?? null,
+        djUsername: room?.djUsername ?? user?.username ?? null,
       },
     });
   };
@@ -67,6 +92,23 @@ const RoomAdmin = () => {
     onRoomEnded: () => {
       toast.info("Party's over.", { description: 'This room is now over — check out the room recap or tracklist.' });
       navigateToEnded();
+    },
+  });
+
+  const { boothMembers, setMyStatus } = useRoomModeratorRealtime(room?._id ?? '', {
+    enabled: Boolean(modsEnabled && hasBoothAccess && room?._id),
+    onChatMessage: (message) => {
+      if (!chatOpen && message.senderId !== user?._id) {
+        setUnreadChatCount((count) => count + 1);
+      }
+    },
+    onRevoked: () => {
+      if (isModerator) {
+        toast.info('Moderator access ended', {
+          description: 'The host removed your moderator access for this room.',
+        });
+        navigate('/dashboard', { replace: true });
+      }
     },
   });
 
@@ -91,12 +133,7 @@ const RoomAdmin = () => {
   if (!room || !user)
     return <AppLoading label="Opening your room" className="min-h-[70vh]" />;
 
-  const roomCreatorId =
-    typeof room.roomCreator === 'string'
-      ? room.roomCreator
-      : room.roomCreator?._id;
-
-  if (roomCreatorId !== user._id) {
+  if (!hasBoothAccess) {
     return <Navigate to="/not-room-owner" replace />;
   }
 
@@ -119,13 +156,19 @@ const RoomAdmin = () => {
               {room.allowExplicit === false && (
                 <Badge variant="secondary">Clean only</Badge>
               )}
+              {isModerator && (
+                <Badge variant="secondary" className="hidden shrink-0 gap-1 sm:inline-flex">
+                  <ShieldCheck className="size-3" />
+                  Moderator{room.djUsername ? ` · @${room.djUsername}` : ''}
+                </Badge>
+              )}
             </div>
           </div>
         </header>
 
         <section className="mx-auto flex w-full min-w-0 max-w-7xl flex-1 flex-col gap-4 overflow-y-auto px-4 py-2 sm:px-6">
           <div className="flex w-full flex-wrap items-center gap-2">
-            <EditRoomDialog variant="outline" roomData={room} />
+            {isOwner && <EditRoomDialog variant="outline" roomData={room} />}
             <Button
               variant="outline"
               size="sm"
@@ -147,28 +190,60 @@ const RoomAdmin = () => {
               <span className="sr-only sm:hidden">Display room</span>
             </Button>
             <ShareDialog roomCode={rawRoomCode || ''} roomData={room} />
-            <EndRoomDialog
-              variant="destructive"
-              roomId={roomData.roomDetails._id}
-              loadingText="Please wait"
-              onRoomEnded={navigateToEnded}
-              description={demo ? 'This ends your demo room and takes you to the room recap. You can reset the demo at any time while your session is active.' : undefined}
-            />
+            {modsEnabled && (
+              <>
+                <ModeratorsDialog
+                  roomId={room._id}
+                  roomName={room.roomName}
+                  roomActive={room.active}
+                  isOwner={isOwner}
+                  currentUserId={user._id}
+                />
+                <ModeratorChat
+                  roomId={room._id}
+                  roomName={room.roomName}
+                  roomActive={room.active}
+                  currentUserId={user._id}
+                  open={chatOpen}
+                  onOpenChange={handleChatOpenChange}
+                  unreadCount={unreadChatCount}
+                />
+              </>
+            )}
+            {isOwner && (
+              <EndRoomDialog
+                variant="destructive"
+                roomId={roomData.roomDetails._id}
+                loadingText="Please wait"
+                onRoomEnded={navigateToEnded}
+                description={demo ? 'This ends your demo room and takes you to the room recap. You can reset the demo at any time while your session is active.' : undefined}
+              />
+            )}
             <RequestDialogAdmin
               roomId={room._id}
               triggerText="Add Song to Request List"
-              requestedBy={user.username || 'DJ'}
+              requestedBy={user.username || (isModerator ? 'Moderator' : 'DJ')}
               allowExplicit={room.allowExplicit}
             />
           </div>
-          <RecommendedTracks
-            key={room._id}
-            userId={user._id}
-            roomId={room._id}
-            requestedBy={user.username || 'DJ'}
-            active={room.active}
-            allowExplicit={room.allowExplicit}
-          />
+          {modsEnabled && room.active && (
+            <BoothTeamBar
+              members={boothMembers}
+              currentUserId={user._id}
+              currentRole={isOwner ? 'owner' : 'moderator'}
+              onChangeStatus={setMyStatus}
+            />
+          )}
+          {isOwner && (
+            <RecommendedTracks
+              key={room._id}
+              userId={user._id}
+              roomId={room._id}
+              requestedBy={user.username || 'DJ'}
+              active={room.active}
+              allowExplicit={room.allowExplicit}
+            />
+          )}
           <RequestListAdmin />
         </section>
     </>

@@ -1,6 +1,8 @@
 import { Types } from "mongoose";
 import Request from "../models/request.model.js";
 import Room from "../models/room.model.js";
+import RoomModerator from "../models/room-moderator.model.js";
+import User from "../models/user.model.js";
 import Vote from "../models/vote.model.js";
 import { withQueueAdmission } from "./guest-votes.js";
 
@@ -15,14 +17,23 @@ function failure(status: number, message: string): never {
     throw Object.assign(new Error(message), { status, expose: true });
 }
 
-export async function ownedRequestFilter(requestId: string, ownerId: string) {
+export async function ownedRequestFilter(requestId: string, actorId: string) {
     if (!Types.ObjectId.isValid(requestId)) failure(404, "Request not found.");
     const request = await Request.findById(requestId).select("roomId");
     if (!request) failure(404, "Request not found.");
-    const room = await Room.findOne({ _id: request.roomId, roomCreator: ownerId }).select("_id");
-    if (!room) {
-        if (!await Room.exists({ _id: request.roomId })) failure(404, "Room not found.");
-        failure(403, "Not authorized to update this request.");
+    const room = await Room.findById(request.roomId).select("_id roomCreator").lean();
+    if (!room) failure(404, "Room not found.");
+    const isOwner = String(room.roomCreator) === String(actorId);
+    if (!isOwner) {
+        const [flagEnabled, isModerator] = await Promise.all([
+            User.exists({ _id: actorId, "featureFlags.moderators": true }),
+            RoomModerator.exists({
+                roomId: room._id,
+                userId: actorId,
+                status: "accepted",
+            }),
+        ]);
+        if (!flagEnabled || !isModerator) failure(403, "Not authorized to update this request.");
     }
     return { _id: request._id, roomId: room._id };
 }

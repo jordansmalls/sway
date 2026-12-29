@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 
 import { apiClient } from "@/api/client"
-import type { ApiMessageResponse, User } from "@/api/types"
+import type { AccountRole, ApiMessageResponse, User } from "@/api/types"
 import { clearSession, userKeys } from "@/api/users"
 import { identifyPostHogUser } from "@/lib/posthog"
 
@@ -22,6 +22,7 @@ type AvailabilityResponse = {
 export type SignupInput = {
   email: string
   password: string
+  accountRole?: AccountRole
 }
 
 export type LoginInput = {

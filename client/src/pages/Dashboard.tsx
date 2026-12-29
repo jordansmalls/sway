@@ -42,6 +42,11 @@ import { NumberTicker } from "@/registry/magicui/number-ticker"
 import { useCurrentUser } from "@/api/users"
 import { useActiveRoomSummaryQuery, useLatestRoomsQuery } from "@/api/rooms"
 import {
+  ModeratorAccessStrip,
+  ModeratorDashboard,
+} from "@/components/rooms/moderator-dashboard"
+import { hasModeratorsFeature } from "@/lib/feature-flags"
+import {
   useAnalyticsSummaryQuery,
   useGlobalTracksQuery,
   useRequestActivityQuery,
@@ -600,6 +605,7 @@ function DashboardOverview() {
             setlist.
           </p>
         </section>
+        {hasModeratorsFeature(user) && <ModeratorAccessStrip />}
         <StatCards
           totals={totals}
           isLoading={isLoadingSummary}
@@ -710,7 +716,26 @@ function DashboardOverview() {
 
 export default function Dashboard() {
   const user = useCurrentUser()
-  const roomsQuery = useLatestRoomsQuery({ enabled: Boolean(user?._id) })
+  const modsEnabled = hasModeratorsFeature(user)
+  const isModeratorAccount = modsEnabled && user?.accountRole === "moderator"
+  const roomsQuery = useLatestRoomsQuery({
+    enabled: Boolean(user?._id) && !isModeratorAccount,
+  })
+
+  if (isModeratorAccount) {
+    return (
+      <>
+        <header className="flex h-[61px] shrink-0 items-center gap-4 bg-card px-4 sm:px-6">
+          <div className="flex items-center gap-3">
+            <SidebarTrigger className="-ml-2" />
+            <ChartSpline className="size-4 text-violet-500 dark:text-icon-gold" />
+            <span className="text-sm font-semibold">Moderator Dashboard</span>
+          </div>
+        </header>
+        <ModeratorDashboard />
+      </>
+    )
+  }
 
   return (
     <>
@@ -725,19 +750,26 @@ export default function Dashboard() {
         roomsQuery.data.latestRooms.length > 0 ? (
           <DashboardOverview />
         ) : (
-          <div className="flex flex-1 items-center justify-center overflow-y-auto p-6 sm:p-10">
-            <section className="flex w-full max-w-lg flex-col items-center text-center">
-              <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">
-                Let's Get This Party Started!
-              </h1>
-              <p className="mt-3 max-w-md text-sm leading-relaxed text-muted-foreground">
-                Set up a room, share it with your audience, and let them request
-                songs instantly. It's easy!
-              </p>
-              <Button asChild className="mt-6">
-                <Link to="/create-room">Get Started</Link>
-              </Button>
-            </section>
+          <div className="flex flex-1 flex-col overflow-y-auto p-6 sm:p-10">
+            {modsEnabled && (
+              <div className="mx-auto w-full max-w-3xl">
+                <ModeratorAccessStrip />
+              </div>
+            )}
+            <div className="flex flex-1 items-center justify-center">
+              <section className="flex w-full max-w-lg flex-col items-center text-center">
+                <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">
+                  Let's Get This Party Started!
+                </h1>
+                <p className="mt-3 max-w-md text-sm leading-relaxed text-muted-foreground">
+                  Set up a room, share it with your audience, and let them request
+                  songs instantly. It's easy!
+                </p>
+                <Button asChild className="mt-6">
+                  <Link to="/create-room">Get Started</Link>
+                </Button>
+              </section>
+            </div>
           </div>
         )
       ) : roomsQuery.isError ? (

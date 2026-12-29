@@ -1,7 +1,12 @@
+import crypto from "node:crypto";
 import type { Request as ExpressRequest, Response } from "express";
 import mongoose from "mongoose";
+import config from "../config/config";
+import { hasModeratorsFlag, serializeFeatureFlags } from "../middlewares/feature-flag.middleware";
 import Vote from "../models/vote.model";
 import RoomVisit from "../models/room-visit.model";
+import RoomModerator from "../models/room-moderator.model";
+import ModeratorMessage from "../models/moderator-message.model";
 import User from "../models/user.model";
 import validator from "validator";
 import Room from "../models/room.model";
@@ -29,14 +34,30 @@ export const updateProfile = async (req: ExpressRequest, res: Response) => {
             });
         }
 
-        const { username, email, currentPassword } = req.body;
+        const { username, email, currentPassword, accountRole } = req.body;
 
         // Check if at least one field is provided
-        if (!username && !email) {
+        if (!username && !email && accountRole === undefined) {
             return res.status(400).json({
                 success: false,
                 error: "Invalid Credentials: one field required",
                 message: "Please provide at least one field to update your account.",
+            });
+        }
+
+        if (accountRole !== undefined && accountRole !== "dj" && accountRole !== "moderator") {
+            return res.status(400).json({
+                success: false,
+                error: "Invalid Credentials: invalid account role",
+                message: "Account type must be either DJ or Moderator.",
+            });
+        }
+
+        if (accountRole !== undefined && !hasModeratorsFlag(user)) {
+            return res.status(403).json({
+                success: false,
+                error: "Forbidden: feature not enabled",
+                message: "This feature is not enabled for your account.",
             });
         }
 
@@ -121,6 +142,10 @@ export const updateProfile = async (req: ExpressRequest, res: Response) => {
             user.email = trimmedEmail.toLowerCase();
         }
 
+        if (accountRole === "dj" || accountRole === "moderator") {
+            user.accountRole = accountRole;
+        }
+
         const updatedUser = await user.save();
 
         return res.status(200).json({
@@ -133,6 +158,8 @@ export const updateProfile = async (req: ExpressRequest, res: Response) => {
                 plan: updatedUser.plan ?? "free",
                 hasActiveRoom: await userHasActiveRoom(updatedUser._id),
                 hasUsername: updatedUser.hasUsername,
+                accountRole: updatedUser.accountRole ?? "dj",
+                featureFlags: serializeFeatureFlags(updatedUser),
                 createdAt: updatedUser.createdAt,
                 updatedAt: updatedUser.updatedAt,
             },
@@ -246,6 +273,8 @@ export const getUserProfile = async (req: ExpressRequest, res: Response) => {
                 plan: user.plan ?? "free",
                 hasActiveRoom: await userHasActiveRoom(user._id),
                 hasUsername: user.hasUsername,
+                accountRole: user.accountRole ?? "dj",
+                featureFlags: serializeFeatureFlags(user),
                 createdAt: user.createdAt,
                 updatedAt: user.updatedAt,
             },
@@ -256,6 +285,83 @@ export const getUserProfile = async (req: ExpressRequest, res: Response) => {
             success: false,
             error: "Internal Server Error",
             message: "We're having trouble, please try again.",
+        });
+    }
+};
+
+const matchesFlagPasscode = (provided: string, expected: string): boolean => {
+    const a = Buffer.from(provided, "utf8");
+    const b = Buffer.from(expected, "utf8");
+    if (a.length !== b.length) return false;
+    return crypto.timingSafeEqual(a, b);
+};
+
+/**
+ * @desc    Toggle an account-level feature flag using a passcode
+ * @route   POST /api/users/feature-flags/toggle
+ * @access  PRIVATE
+ */
+export const toggleFeatureFlag = async (req: ExpressRequest, res: Response) => {
+    const rawCode = req.body?.code;
+
+    if (typeof rawCode !== "string" || !rawCode.trim()) {
+        return res.status(400).json({
+            success: false,
+            error: "Invalid Credentials: missing code",
+            message: "Please enter an access code.",
+        });
+    }
+
+    if (!matchesFlagPasscode(rawCode.trim(), config.mods_flag_passcode)) {
+        return res.status(403).json({
+            success: false,
+            error: "Forbidden: invalid code",
+            message: "Invalid access code.",
+        });
+    }
+
+    try {
+        const user = await User.findById(req.user!._id);
+        if (!user) {
+            return res.status(404).json({
+                success: false,
+                error: "Resource not found",
+                message: "User not found.",
+            });
+        }
+
+        const nextEnabled = !hasModeratorsFlag(user);
+        user.set("featureFlags.moderators", nextEnabled);
+        if (!nextEnabled && user.accountRole === "moderator") {
+            user.accountRole = "dj";
+        }
+        const updatedUser = await user.save();
+
+        return res.status(200).json({
+            success: true,
+            enabled: nextEnabled,
+            message: nextEnabled
+                ? "Moderators feature enabled for your account."
+                : "Moderators feature disabled for your account.",
+            user: {
+                _id: updatedUser._id,
+                username: updatedUser.username,
+                email: updatedUser.email,
+                plan: updatedUser.plan ?? "free",
+                hasActiveRoom: await userHasActiveRoom(updatedUser._id),
+                hasUsername: updatedUser.hasUsername,
+                accountRole: updatedUser.accountRole ?? "dj",
+                featureFlags: serializeFeatureFlags(updatedUser),
+                createdAt: updatedUser.createdAt,
+                updatedAt: updatedUser.updatedAt,
+            },
+        });
+    } catch (err) {
+        req.log.error({ err }, "There was an error toggling account feature flag");
+        return res.status(500).json({
+            success: false,
+            error: "Internal Server Error",
+            message: "We're having trouble updating your account right now.",
         });
     }
 };
@@ -280,6 +386,8 @@ export const deleteAccount = async (req: ExpressRequest, res: Response) => {
         const ownedRoomIds = await Room.find({ roomCreator: user._id }).distinct("_id");
         await Vote.deleteMany({ roomId: { $in: ownedRoomIds } });
         await RoomVisit.deleteMany({ roomId: { $in: ownedRoomIds } });
+        await RoomModerator.deleteMany({ $or: [{ userId: user._id }, { roomId: { $in: ownedRoomIds } }] });
+        await ModeratorMessage.deleteMany({ roomId: { $in: ownedRoomIds } });
         user.active = false;
         await user.save();
 

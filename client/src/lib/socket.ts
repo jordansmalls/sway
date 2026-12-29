@@ -1,7 +1,14 @@
 import { io, type Socket } from "socket.io-client"
 
 import { getSongRequestRoomId } from "@/api/request-cache"
-import type { Room, SongRequest } from "@/api/types"
+import type {
+  BoothMemberStatus,
+  BoothPresencePayload,
+  ModeratorMessage,
+  RequestBoothMeta,
+  Room,
+  SongRequest,
+} from "@/api/types"
 import { isDemoExperience } from "@/lib/demo-session"
 import {
   resolveEffectiveRoomRole,
@@ -17,12 +24,33 @@ export const socketEvents = {
   roomUpdated: "room:updated",
   roomEnded: "room:ended",
   roomPresence: "room:presence",
+  roomModeratorsUpdated: "room:moderators-updated",
+  roomChatMessage: "room:chat-message",
+  roomBoothPresence: "room:booth-presence",
+  requestBoothMeta: "request:booth-meta",
+  moderatorInviteReceived: "moderator:invite-received",
+  moderatorRevoked: "moderator:revoked",
   requestCreated: "request:created",
   requestUpdated: "request:updated",
   requestPlaying: "request:playing",
   requestPlayed: "request:played",
   requestDeleted: "request:deleted",
 } as const
+
+export type ModeratorInviteReceivedPayload = {
+  roomId: string
+  roomName: string
+  roomCode: string
+  hostUsername: string | null
+}
+
+export type ModeratorRevokedPayload = {
+  roomId: string
+}
+
+export type RoomModeratorsUpdatedPayload = {
+  roomId: string
+}
 
 export type RoomUpdatedPayload = Partial<Room> & {
   roomId?: string
@@ -55,6 +83,12 @@ export type ServerToClientEvents = {
   [socketEvents.roomUpdated]: (payload: RoomUpdatedPayload) => void
   [socketEvents.roomEnded]: (payload: RoomEndedPayload) => void
   [socketEvents.roomPresence]: (payload: RoomPresencePayload) => void
+  [socketEvents.roomModeratorsUpdated]: (payload: RoomModeratorsUpdatedPayload) => void
+  [socketEvents.roomChatMessage]: (payload: ModeratorMessage) => void
+  [socketEvents.roomBoothPresence]: (payload: BoothPresencePayload) => void
+  [socketEvents.requestBoothMeta]: (payload: RequestBoothMeta) => void
+  [socketEvents.moderatorInviteReceived]: (payload: ModeratorInviteReceivedPayload) => void
+  [socketEvents.moderatorRevoked]: (payload: ModeratorRevokedPayload) => void
   [socketEvents.requestCreated]: (request: SongRequest) => void
   [socketEvents.requestUpdated]: (request: SongRequest) => void
   [socketEvents.requestPlaying]: (request: SongRequest) => void
@@ -65,6 +99,9 @@ export type ServerToClientEvents = {
 export type ClientToServerEvents = {
   "join-room": (payload: string | { roomId: string; role: RoomRole }) => void
   "leave-room": (roomId: string) => void
+  "join-moderator-channel": (roomId: string) => void
+  "leave-moderator-channel": (roomId: string) => void
+  "set-booth-status": (payload: { roomId: string; status: BoothMemberStatus }) => void
 }
 
 export type SwaySocket = Socket<ServerToClientEvents, ClientToServerEvents>
@@ -99,6 +136,8 @@ export function disconnectSocket() {
 
 /** Reference counts by role for rooms this client wants to receive events for. */
 const joinedRooms = new Map<string, RoomSubscriptionCounts>()
+/** Reference counts for private moderator channels (chat + team updates). */
+const joinedModeratorChannels = new Map<string, number>()
 
 // Socket.IO drops room membership whenever the connection drops, so re-join
 // every active room on each (re)connect, not just the first one.
@@ -106,7 +145,38 @@ socket.on("connect", () => {
   for (const [roomId, counts] of joinedRooms.entries()) {
     socket.emit("join-room", { roomId, role: resolveEffectiveRoomRole(counts) })
   }
+  for (const roomId of joinedModeratorChannels.keys()) {
+    socket.emit("join-moderator-channel", roomId)
+  }
 })
+
+/** Join a room's private moderator channel (host + accepted moderators only). */
+export function joinModeratorChannel(roomId: string) {
+  if (isDemoExperience() || !roomId || roomId.startsWith("demo-room-")) return () => {}
+
+  const previous = joinedModeratorChannels.get(roomId) ?? 0
+  joinedModeratorChannels.set(roomId, previous + 1)
+  if (socket.connected && previous === 0) {
+    socket.emit("join-moderator-channel", roomId)
+  }
+  connectSocket()
+
+  let released = false
+  return () => {
+    if (released) return
+    released = true
+
+    const current = joinedModeratorChannels.get(roomId) ?? 0
+    if (current <= 1) {
+      joinedModeratorChannels.delete(roomId)
+      if (socket.connected) {
+        socket.emit("leave-moderator-channel", roomId)
+      }
+      return
+    }
+    joinedModeratorChannels.set(roomId, current - 1)
+  }
+}
 
 /**
  * Join a room's live channel; returns cleanup that releases this reference.
@@ -298,4 +368,86 @@ function onRequestEvent(
 
   socket.on(event, handler)
   return () => socket.off(event, handler)
+}
+
+export function onRoomModeratorsUpdated(
+  callback: (payload: RoomModeratorsUpdatedPayload) => void
+) {
+  const handler = (payload: RoomModeratorsUpdatedPayload) => {
+    const roomId = normalizeId(payload?.roomId)
+    if (!roomId) return
+    callback({ roomId })
+  }
+  socket.on(socketEvents.roomModeratorsUpdated, handler)
+  return () => socket.off(socketEvents.roomModeratorsUpdated, handler)
+}
+
+export function onRoomChatMessage(callback: (message: ModeratorMessage) => void) {
+  const handler = (message: ModeratorMessage) => {
+    if (!message?._id || !message?.roomId) return
+    callback(message)
+  }
+  socket.on(socketEvents.roomChatMessage, handler)
+  return () => socket.off(socketEvents.roomChatMessage, handler)
+}
+
+export function onModeratorInviteReceived(
+  callback: (payload: ModeratorInviteReceivedPayload) => void
+) {
+  const handler = (payload: ModeratorInviteReceivedPayload) => {
+    const roomId = normalizeId(payload?.roomId)
+    if (!roomId) return
+    callback({ ...payload, roomId })
+  }
+  socket.on(socketEvents.moderatorInviteReceived, handler)
+  return () => socket.off(socketEvents.moderatorInviteReceived, handler)
+}
+
+export function onModeratorRevoked(
+  callback: (payload: ModeratorRevokedPayload) => void
+) {
+  const handler = (payload: ModeratorRevokedPayload) => {
+    const roomId = normalizeId(payload?.roomId)
+    if (!roomId) return
+    callback({ roomId })
+  }
+  socket.on(socketEvents.moderatorRevoked, handler)
+  return () => socket.off(socketEvents.moderatorRevoked, handler)
+}
+
+export function emitBoothStatus(roomId: string, status: BoothMemberStatus) {
+  if (isDemoExperience() || !roomId || roomId.startsWith("demo-room-")) return
+  connectSocket()
+  socket.emit("set-booth-status", { roomId, status })
+}
+
+export function onRoomBoothPresence(
+  callback: (payload: BoothPresencePayload) => void
+) {
+  const handler = (payload: BoothPresencePayload) => {
+    const roomId = normalizeId(payload?.roomId)
+    if (!roomId || !Array.isArray(payload.members)) return
+    callback({ roomId, members: payload.members })
+  }
+  socket.on(socketEvents.roomBoothPresence, handler)
+  return () => socket.off(socketEvents.roomBoothPresence, handler)
+}
+
+export function onRequestBoothMeta(
+  callback: (payload: RequestBoothMeta) => void
+) {
+  const handler = (payload: RequestBoothMeta) => {
+    const roomId = normalizeId(payload?.roomId)
+    const requestId = normalizeId(payload?.requestId)
+    if (!roomId || !requestId) return
+    callback({
+      roomId,
+      requestId,
+      boothNote: payload.boothNote ?? null,
+      boothNoteBy: payload.boothNoteBy ?? null,
+      boothFlagged: Boolean(payload.boothFlagged),
+    })
+  }
+  socket.on(socketEvents.requestBoothMeta, handler)
+  return () => socket.off(socketEvents.requestBoothMeta, handler)
 }

@@ -4,6 +4,7 @@ import {
     updateProfile,
     updatePassword,
     getUserProfile,
+    toggleFeatureFlag,
     deleteAccount,
     fetchUserActiveRoom,
     fetchUserHasActiveRoom,
@@ -37,6 +38,13 @@ router.post("/password", protect, djLimiter, updatePassword);
  * @access  PRIVATE
  */
 router.get("/me", protect, djLimiter, getUserProfile);
+
+/**
+ * @desc    Toggle an account feature flag with an access code
+ * @route   POST /api/users/feature-flags/toggle
+ * @access  PRIVATE
+ */
+router.post("/feature-flags/toggle", protect, djLimiter, toggleFeatureFlag);
 
 /**
  * @desc    Delete user account (toggle active prop)
