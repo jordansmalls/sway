@@ -94,14 +94,16 @@ const RoomAdmin = () => {
     onRequestCreated: (request) => {
       if (consumeLocalRequestSubmission(room?._id ?? '', request)) return;
       toast.success('You Have a New Request!', {
-        flaggedTitle: 'New song request',
+        flaggedTitle: 'New Song Request!',
         description: `${request.track.title} by ${request.track.artist}`,
+        flaggedDescription: `${request.track.title} by ${request.track.artist} was just requested.`,
       });
     },
     onRoomEnded: () => {
       toast.info("Party's over.", {
-        flaggedTitle: 'Room ended',
+        flaggedTitle: "Party's Over.",
         description: 'This room is now over — check out the room recap or tracklist.',
+        flaggedDescription: 'This room has ended. Check out the room recap or tracklist.',
       });
       navigateToEnded();
     },
@@ -117,7 +119,9 @@ const RoomAdmin = () => {
     onRevoked: () => {
       if (isModerator) {
         toast.info('Moderator access ended', {
+          flaggedTitle: 'Moderator Access Ended.',
           description: 'The host removed your moderator access for this room.',
+          flaggedDescription: 'The host removed your moderator access for this room.',
         });
         navigate('/dashboard', { replace: true });
       }

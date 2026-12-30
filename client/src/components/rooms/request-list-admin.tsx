@@ -405,7 +405,9 @@ const RequestListAdmin: React.FC = () => {
           await undoMarkAsPlaying({ requestId });
         } catch (error) {
           toast.error("Couldn't undo now playing", {
+            flaggedTitle: "Oops. Couldn't undo now playing.",
             description: getApiErrorMessage(error, 'The playback change was not undone. Please try again.'),
+            flaggedDescription: getApiErrorMessage(error, 'The playback change was not undone. Please try again.'),
           });
         }
       }),
@@ -429,7 +431,9 @@ const RequestListAdmin: React.FC = () => {
         } catch (error) {
           toast.error("Couldn't update now playing", {
             ...(toastId ? { id: toastId } : {}),
+            flaggedTitle: "Oops. Couldn't update now playing.",
             description: getApiErrorMessage(error, 'The track status was not changed. Please try again.'),
+            flaggedDescription: getApiErrorMessage(error, 'The track status was not changed. Please try again.'),
           });
           return undefined;
         }
@@ -439,9 +443,13 @@ const RequestListAdmin: React.FC = () => {
         let undoTriggered = false;
         const shownId = toast.success(demo ? 'Now playing in your demo' : 'Now playing', {
           ...(id ? { id } : {}),
+          flaggedTitle: demo ? 'Now Playing in Your Demo!' : 'Now Playing!',
           description: demo
             ? `${title} by ${artist} is now at the top of the room. No audio is played.`
             : `${title} by ${artist}`,
+          flaggedDescription: demo
+            ? `${title} by ${artist} is now at the top of the room. No audio is played.`
+            : `${title} by ${artist} is up now.`,
           action: {
             label: 'Undo',
             onClick: () => {
@@ -480,14 +488,20 @@ const RequestListAdmin: React.FC = () => {
           await markAsPlayed({ requestId });
           toast.success('Track marked as played', {
             id: toastId,
+            flaggedTitle: 'Track Marked as Played.',
             description: track
+              ? `${track.title} by ${track.artist} is now in the room's tracklist.`
+              : "The track is now in the room's tracklist.",
+            flaggedDescription: track
               ? `${track.title} by ${track.artist} is now in the room's tracklist.`
               : "The track is now in the room's tracklist.",
           });
         } catch (error) {
           toast.error("Couldn't mark the track as played", {
             id: toastId,
+            flaggedTitle: "Oops. Couldn't mark the track as played.",
             description: getApiErrorMessage(error, 'The track status was not changed. Please try again.'),
+            flaggedDescription: getApiErrorMessage(error, 'The track status was not changed. Please try again.'),
           });
         }
       }),
@@ -505,7 +519,14 @@ const RequestListAdmin: React.FC = () => {
         } catch (error) {
           toast.error("Couldn't remove the request", {
             id: `deleted-${requestId}`,
+            flaggedTitle: "Oops. Couldn't remove the request.",
             description: getApiErrorMessage(
+              error,
+              wasPlayed
+                ? 'The track is still in the played history. Please try again.'
+                : 'The request is still in the queue. Please try again.'
+            ),
+            flaggedDescription: getApiErrorMessage(
               error,
               wasPlayed
                 ? 'The track is still in the played history. Please try again.'
@@ -527,7 +548,9 @@ const RequestListAdmin: React.FC = () => {
           });
         } catch (error) {
           toast.error("Couldn't update priority flag", {
+            flaggedTitle: "Oops. Couldn't update priority flag.",
             description: getApiErrorMessage(error, 'Please try again.'),
+            flaggedDescription: getApiErrorMessage(error, 'Please try again.'),
           });
         }
       }),
@@ -549,7 +572,11 @@ const RequestListAdmin: React.FC = () => {
       });
       const hasNote = Boolean(noteDraft.trim());
       toast.success(hasNote ? 'Booth note saved' : 'Booth note cleared', {
+        flaggedTitle: hasNote ? 'Booth Note Saved.' : 'Booth Note Cleared.',
         description: hasNote
+          ? `Private note updated for ${noteTarget.track.title}.`
+          : `Private note removed from ${noteTarget.track.title}.`,
+        flaggedDescription: hasNote
           ? `Private note updated for ${noteTarget.track.title}.`
           : `Private note removed from ${noteTarget.track.title}.`,
         flagGatedDescription: true,
@@ -557,7 +584,9 @@ const RequestListAdmin: React.FC = () => {
       setNoteTarget(null);
     } catch (error) {
       toast.error("Couldn't save booth note", {
+        flaggedTitle: "Oops. Couldn't save booth note.",
         description: getApiErrorMessage(error, 'Please try again.'),
+        flaggedDescription: getApiErrorMessage(error, 'Please try again.'),
       });
     }
   };

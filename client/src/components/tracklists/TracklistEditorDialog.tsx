@@ -264,13 +264,17 @@ export function TracklistEditorDialog({ open, onOpenChange, tracklist, onSaved }
       if (tracklist) {
         await updateMutation.mutateAsync({ tracklistId: tracklist._id, ...input })
         toast.success("Tracklist updated", {
+          flaggedTitle: "Tracklist Updated!",
           description: `Changes to "${input.title}" have been saved.`,
+          flaggedDescription: `Changes to "${input.title}" have been saved.`,
           flagGatedDescription: true,
         })
       } else {
         await createMutation.mutateAsync(input)
         toast.success("Tracklist created", {
+          flaggedTitle: "Tracklist Created!",
           description: `"${input.title}" has been added to your tracklists.`,
+          flaggedDescription: `"${input.title}" has been added to your tracklists.`,
           flagGatedDescription: true,
         })
       }
@@ -278,7 +282,9 @@ export function TracklistEditorDialog({ open, onOpenChange, tracklist, onSaved }
       onSaved?.()
     } catch (error) {
       toast.error(tracklist ? "Could not update tracklist" : "Could not create tracklist", {
+        flaggedTitle: tracklist ? "Oops. Couldn't update tracklist." : "Oops. Couldn't create tracklist.",
         description: getApiErrorMessage(error, "Please try again."),
+        flaggedDescription: getApiErrorMessage(error, "Please try again."),
       })
     }
   }

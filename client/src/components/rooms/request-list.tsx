@@ -33,7 +33,11 @@ const RequestList: React.FC<Props> = ({ roomId }) => {
       try {
         await upvoteRequest({ requestId });
       } catch (error) {
-        toast.error("Couldn't add your vote", { description: getApiErrorMessage(error, 'Your vote was not saved. Please try again.') });
+        toast.error("Couldn't add your vote", {
+          flaggedTitle: "Oops. Couldn't add your vote.",
+          description: getApiErrorMessage(error, 'Your vote was not saved. Please try again.'),
+          flaggedDescription: getApiErrorMessage(error, "We're having trouble counting your vote, please try again."),
+        });
       } finally {
         inFlightRef.current.delete(requestId);
         setPendingIds(new Set(inFlightRef.current));

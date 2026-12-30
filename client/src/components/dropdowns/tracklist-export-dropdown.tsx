@@ -53,8 +53,9 @@ export function TracklistExportDropdown({
   const handleExport = async (format: TracklistExportFormat) => {
     if (!roomId) {
       return toast.error("Oops! Something went wrong.", {
-        flaggedTitle: "Couldn't export tracklist",
+        flaggedTitle: "Oops. Couldn't export tracklist.",
         description: 'We messed up on our end, please try again.',
+        flaggedDescription: 'We messed up on our end. Please try again.',
       });
     }
 
@@ -79,17 +80,21 @@ export function TracklistExportDropdown({
       }
 
       toast.success("Success!", {
-        flaggedTitle: "Tracklist exported",
+        flaggedTitle: "Tracklist Exported!",
         description: `You have successfully exported the tracklist as ${format}.`,
         flaggedDescription: `Your ${format.toUpperCase()} tracklist download has started.`,
       })
     } catch (err) {
       console.error(`There was an error attempting to export:`, err);
       toast.error('Oops! Export failed.', {
-        flaggedTitle: 'Export failed',
+        flaggedTitle: 'Oops. Export failed.',
         description: getApiErrorMessage(
           err,
           'Something went wrong, and you are unable to download this tracklist. Please try again soon.'
+        ),
+        flaggedDescription: getApiErrorMessage(
+          err,
+          "We couldn't download this tracklist. Please try again soon."
         ),
       });
     } finally {

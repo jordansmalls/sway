@@ -32,7 +32,9 @@ export function LoginForm({ className, ...props }: React.ComponentProps<'form'>)
         password,
       });
       toast.success(user.username ? `Welcome back ${user.username}!` : 'Welcome back!', {
+        flaggedTitle: user.username ? `Welcome Back, ${user.username}!` : 'Welcome Back!',
         description: "You're signed in and ready to manage your rooms.",
+        flaggedDescription: "You're back in the mix. Let's make some noise.",
       });
       navigate(user.hasUsername ? '/dashboard' : '/username', { replace: true });
     } catch (error) {

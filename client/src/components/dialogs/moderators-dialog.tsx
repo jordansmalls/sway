@@ -56,10 +56,16 @@ export function ModeratorsDialog({
     try {
       const result = await inviteMutation.mutateAsync(cleaned)
       setUsername("")
-      toast.success("Invite sent", { description: result.message })
+      toast.success("Invite sent", {
+        flaggedTitle: "Invite Sent!",
+        description: result.message,
+        flaggedDescription: result.message,
+      })
     } catch (error) {
       toast.error("Couldn't send invite", {
+        flaggedTitle: "Oops. Couldn't send invite.",
         description: getApiErrorMessage(error, "Check the username and try again."),
+        flaggedDescription: getApiErrorMessage(error, "Check the username and try again."),
       })
     }
   }
@@ -69,7 +75,9 @@ export function ModeratorsDialog({
       const result = await removeMutation.mutateAsync(moderatorUserId)
       const selfLeaving = moderatorUserId === currentUserId && !isOwner
       toast.success(selfLeaving ? "Left room" : "Access updated", {
+        flaggedTitle: selfLeaving ? "You Left the Room." : "Access Updated.",
         description: result.message || `Updated access for @${label}.`,
+        flaggedDescription: result.message || `Updated access for @${label}.`,
       })
       if (selfLeaving) {
         setOpen(false)
@@ -77,7 +85,9 @@ export function ModeratorsDialog({
       }
     } catch (error) {
       toast.error("Couldn't update moderator access", {
+        flaggedTitle: "Oops. Couldn't update moderator access.",
         description: getApiErrorMessage(error, "Please try again."),
+        flaggedDescription: getApiErrorMessage(error, "Please try again."),
       })
     }
   }

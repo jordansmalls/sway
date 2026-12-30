@@ -171,14 +171,17 @@ export function AppSidebar({
         roomId: roomToDelete._id,
       })
       toast.success("Room deleted", {
+        flaggedTitle: "Room Deleted.",
         description: `${roomToDelete.roomName} has been permanently deleted.`,
+        flaggedDescription: `${roomToDelete.roomName} has been permanently deleted.`,
       })
       setRoomToDelete(null)
     } catch (error) {
       console.error("Error deleting room:", error)
       toast.error("Failed to delete room", {
-        flaggedTitle: "Couldn't delete room",
+        flaggedTitle: "Oops. Couldn't delete room.",
         description: getApiErrorMessage(error, "Please try again."),
+        flaggedDescription: getApiErrorMessage(error, "Please try again."),
       })
     }
   }

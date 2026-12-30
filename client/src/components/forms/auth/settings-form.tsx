@@ -156,10 +156,18 @@ export function SettingsForm() {
       await updateProfile.mutateAsync(payload);
       setProfilePassword('');
       setAccountRole(null);
-      toast.success('Account updated', { description: 'Your profile changes have been saved.' });
+      toast.success('Account updated', {
+        flaggedTitle: 'Account Updated!',
+        description: 'Your profile changes have been saved.',
+        flaggedDescription: 'Your profile changes have been saved.',
+      });
     } catch (error) {
       console.error("There was an error updating a user's profile:", error);
-      toast.error('Could not update your profile', { description: getApiErrorMessage(error, 'Your changes were not saved. Please try again.') });
+      toast.error('Could not update your profile', {
+        flaggedTitle: "Oops. Couldn't update your profile.",
+        description: getApiErrorMessage(error, 'Your changes were not saved. Please try again.'),
+        flaggedDescription: getApiErrorMessage(error, 'Your changes were not saved. Please try again.'),
+      });
     }
   }
 
@@ -176,11 +184,17 @@ export function SettingsForm() {
       await updatePassword.mutateAsync({ currentPassword, newPassword } as UpdatePasswordInput);
       setCurrentPassword(''); setNewPassword(''); setConfirmPassword('');
       toast.success('Password updated', {
+        flaggedTitle: 'Password Updated!',
         description: 'Your new password is ready to use the next time you sign in.',
+        flaggedDescription: 'Your new password is ready to use the next time you sign in.',
       });
     } catch (error) {
       console.error("There was an error updating a user's password:", error);
-      toast.error('Could not update password', { description: getApiErrorMessage(error, 'Check your current password and try again. Your password has not changed.') });
+      toast.error('Could not update password', {
+        flaggedTitle: "Oops. Couldn't update password.",
+        description: getApiErrorMessage(error, 'Check your current password and try again. Your password has not changed.'),
+        flaggedDescription: getApiErrorMessage(error, 'Check your current password and try again. Your password has not changed.'),
+      });
     }
   }
 
@@ -188,11 +202,19 @@ export function SettingsForm() {
     if (deleteConfirmText !== 'DELETE') return;
     try {
       await deleteAccount.mutateAsync();
-      toast.success('Account deleted', { description: 'Your account has been removed and you have been signed out.' });
+      toast.success('Account deleted', {
+        flaggedTitle: 'Account Deleted.',
+        description: 'Your account has been removed and you have been signed out.',
+        flaggedDescription: 'Your account has been removed and you have been signed out.',
+      });
       navigate('/login', { replace: true });
     } catch (error) {
       console.error("There was an error deleting the user's account:", error);
-      toast.error('Could not delete your account', { description: getApiErrorMessage(error, 'Your account is still active. Please try again.') });
+      toast.error('Could not delete your account', {
+        flaggedTitle: "Oops. Couldn't delete your account.",
+        description: getApiErrorMessage(error, 'Your account is still active. Please try again.'),
+        flaggedDescription: getApiErrorMessage(error, 'Your account is still active. Please try again.'),
+      });
     }
   }
 
@@ -504,7 +526,7 @@ export function SettingsForm() {
           </div>
           <div className="grid gap-5 border-t pt-8 md:grid-cols-[220px_1fr]">
             <FieldCopy title="Toast location" description="Choose where confirmations and notifications appear." />
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">{toastPositions.map((item) => <ChoiceCard key={item.value} selected={position === item.value} onClick={() => { setPosition(item.value); toast.success('Notification position updated', { description: `New notifications will appear at the ${item.label.toLowerCase()} of your screen.` }); }} label={item.label}><ToastPreview position={item.value} /></ChoiceCard>)}</div>
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">{toastPositions.map((item) => <ChoiceCard key={item.value} selected={position === item.value} onClick={() => { setPosition(item.value); toast.success('Notification position updated', { flaggedTitle: 'Notification Position Updated.', description: `New notifications will appear at the ${item.label.toLowerCase()} of your screen.`, flaggedDescription: `New notifications will appear at the ${item.label.toLowerCase()} of your screen.` }); }} label={item.label}><ToastPreview position={item.value} /></ChoiceCard>)}</div>
           </div>
         </div>
       </SettingsSection>}

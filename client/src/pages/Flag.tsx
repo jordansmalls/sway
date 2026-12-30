@@ -33,12 +33,18 @@ export default function Flag() {
       const result = await toggleMutation.mutateAsync(code.trim())
       setCode("")
       toast.success(result.enabled ? "Feature flag enabled" : "Feature flag disabled", {
+        flaggedTitle: result.enabled ? "Feature Flag Enabled." : "Feature Flag Disabled.",
         description: result.message,
+        flaggedDescription: result.message,
       })
     } catch (err) {
       const message = getApiErrorMessage(err, "Unable to toggle feature flag.")
       setError(message)
-      toast.error("Couldn't update flag", { description: message })
+      toast.error("Couldn't update flag", {
+        flaggedTitle: "Oops. Couldn't update flag.",
+        description: message,
+        flaggedDescription: message,
+      })
     }
   }
 

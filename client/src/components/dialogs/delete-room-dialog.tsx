@@ -59,8 +59,9 @@ const DeleteRoomDialog: React.FC<DeleteRoomDialogProps> = ({
   const handleDeleteRoom = async () => {
     if (!user?._id) {
       toast.error("Something went wrong.", {
-        flaggedTitle: "Permission denied",
+        flaggedTitle: "Oops. Permission denied.",
         description: "You are not authorized to delete this room.",
+        flaggedDescription: "You are not authorized to delete this room.",
       })
       return;
     }
@@ -71,7 +72,7 @@ const DeleteRoomDialog: React.FC<DeleteRoomDialogProps> = ({
       });
 
       toast.success('Deletion Complete', {
-        flaggedTitle: 'Room deleted',
+        flaggedTitle: 'Room Deleted.',
         description: `${roomName} is gone for good.`,
         flaggedDescription: `${roomName} has been permanently deleted.`,
       });
@@ -86,8 +87,9 @@ const DeleteRoomDialog: React.FC<DeleteRoomDialogProps> = ({
     } catch (error) {
       console.error('Error deleting room:', error);
       toast.error('Failed to delete room', {
-        flaggedTitle: "Couldn't delete room",
+        flaggedTitle: "Oops. Couldn't delete room.",
         description: getApiErrorMessage(error, 'Please try again.'),
+        flaggedDescription: getApiErrorMessage(error, 'Please try again.'),
       });
     }
   };

@@ -83,10 +83,16 @@ function ActiveModeratedRoomCard({
   async function handleLeave() {
     try {
       await removeMutation.mutateAsync(currentUserId)
-      toast.success("Left booth", { description: `You are no longer moderating ${room.roomName}.` })
+      toast.success("Left booth", {
+        flaggedTitle: "You Left the Booth.",
+        description: `You are no longer moderating ${room.roomName}.`,
+        flaggedDescription: `You are no longer moderating ${room.roomName}.`,
+      })
     } catch (error) {
       toast.error("Couldn't leave room", {
+        flaggedTitle: "Oops. Couldn't leave room.",
         description: getApiErrorMessage(error, "Please try again."),
+        flaggedDescription: getApiErrorMessage(error, "Please try again."),
       })
     }
   }
@@ -151,11 +157,17 @@ export function ModeratorDashboard() {
   async function handleAccept(roomId: string) {
     try {
       const result = await acceptMutation.mutateAsync(roomId)
-      toast.success("Invite accepted", { description: result.message })
+      toast.success("Invite accepted", {
+        flaggedTitle: "Invite Accepted!",
+        description: result.message,
+        flaggedDescription: result.message,
+      })
       navigate(`/room/admin/${result.roomCode}`)
     } catch (error) {
       toast.error("Couldn't accept invite", {
+        flaggedTitle: "Oops. Couldn't accept invite.",
         description: getApiErrorMessage(error, "Please try again."),
+        flaggedDescription: getApiErrorMessage(error, "Please try again."),
       })
     }
   }
@@ -165,14 +177,20 @@ export function ModeratorDashboard() {
       const declinedRoomName = invites.find((item) => item.roomId === roomId)?.roomName
       await declineMutation.mutateAsync(roomId)
       toast.info("Invite declined", {
+        flaggedTitle: "Invite Declined.",
         description: declinedRoomName
+          ? `You declined the moderator invite for ${declinedRoomName}.`
+          : "This moderator invite has been removed from your inbox.",
+        flaggedDescription: declinedRoomName
           ? `You declined the moderator invite for ${declinedRoomName}.`
           : "This moderator invite has been removed from your inbox.",
         flagGatedDescription: true,
       })
     } catch (error) {
       toast.error("Couldn't decline invite", {
+        flaggedTitle: "Oops. Couldn't decline invite.",
         description: getApiErrorMessage(error, "Please try again."),
+        flaggedDescription: getApiErrorMessage(error, "Please try again."),
       })
     }
   }
@@ -332,11 +350,17 @@ export function ModeratorAccessStrip() {
   async function handleAccept(roomId: string) {
     try {
       const result = await acceptMutation.mutateAsync(roomId)
-      toast.success("Invite accepted", { description: result.message })
+      toast.success("Invite accepted", {
+        flaggedTitle: "Invite Accepted!",
+        description: result.message,
+        flaggedDescription: result.message,
+      })
       navigate(`/room/admin/${result.roomCode}`)
     } catch (error) {
       toast.error("Couldn't accept invite", {
+        flaggedTitle: "Oops. Couldn't accept invite.",
         description: getApiErrorMessage(error, "Please try again."),
+        flaggedDescription: getApiErrorMessage(error, "Please try again."),
       })
     }
   }
@@ -346,14 +370,20 @@ export function ModeratorAccessStrip() {
       const declinedRoomName = invites.find((item) => item.roomId === roomId)?.roomName
       await declineMutation.mutateAsync(roomId)
       toast.info("Invite declined", {
+        flaggedTitle: "Invite Declined.",
         description: declinedRoomName
+          ? `You declined the moderator invite for ${declinedRoomName}.`
+          : "This moderator invite has been removed from your inbox.",
+        flaggedDescription: declinedRoomName
           ? `You declined the moderator invite for ${declinedRoomName}.`
           : "This moderator invite has been removed from your inbox.",
         flagGatedDescription: true,
       })
     } catch (error) {
       toast.error("Couldn't decline invite", {
+        flaggedTitle: "Oops. Couldn't decline invite.",
         description: getApiErrorMessage(error, "Please try again."),
+        flaggedDescription: getApiErrorMessage(error, "Please try again."),
       })
     }
   }

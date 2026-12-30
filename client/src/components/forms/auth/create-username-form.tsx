@@ -52,12 +52,17 @@ export function CreateUsernameForm({
 
     try {
       await createUsernameMutation.mutateAsync({ username });
-      toast.success(`${username} has a nice ring to it.`, { description: "Welcome to Sway, let's get this party started." })
+      toast.success(`${username} has a nice ring to it.`, {
+        flaggedTitle: `${username} has a nice ring to it!`,
+        description: "Welcome to Sway, let's get this party started.",
+        flaggedDescription: "Welcome to Sway. Let's get this party started.",
+      })
       navigate("/");
     } catch (err) {
       toast.error("Oops! Something went wrong.", {
-        flaggedTitle: "Couldn't save username",
+        flaggedTitle: "Oops. Couldn't save username.",
         description: "We were unable to create your username, please try again.",
+        flaggedDescription: "We were unable to create your username. Please try again.",
       })
       setFormError(getApiErrorMessage(err, "Unable to create your username."));
     }

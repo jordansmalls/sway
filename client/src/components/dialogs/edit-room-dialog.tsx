@@ -142,8 +142,9 @@ export function EditRoomDialog({
   useEffect(() => {
     if (open && user && !isOwner) {
       toast.error('Oops! Edit access denied.', {
-        flaggedTitle: 'Edit access denied',
+        flaggedTitle: 'Oops. Edit access denied.',
         description: "You're not authorized to make changes to this room.",
+        flaggedDescription: "You're not authorized to make changes to this room.",
       });
     }
   }, [isOwner, open, user]);
@@ -181,8 +182,9 @@ export function EditRoomDialog({
 
     if (!isOwner) {
       toast.error('Oops! Edit access denied.', {
-        flaggedTitle: 'Edit access denied',
+        flaggedTitle: 'Oops. Edit access denied.',
         description: "You're not authorized to make changes to this room.",
+        flaggedDescription: "You're not authorized to make changes to this room.",
       });
       return;
     }
@@ -202,8 +204,9 @@ export function EditRoomDialog({
       });
 
       toast.success('Room updated successfully!', {
-        flaggedTitle: 'Room updated',
+        flaggedTitle: 'Room Updated!',
         description: 'Your changes have been saved.',
+        flaggedDescription: 'Your changes have been saved.',
       });
 
       // close dialog
@@ -211,10 +214,14 @@ export function EditRoomDialog({
     } catch (err) {
       console.error(err);
       toast.error("Oops! Something went wrong.", {
-        flaggedTitle: "Couldn't update room",
+        flaggedTitle: "Oops. Couldn't update room.",
         description: getApiErrorMessage(
           err,
           "We're having trouble updating the room, please try again."
+        ),
+        flaggedDescription: getApiErrorMessage(
+          err,
+          "We're having trouble updating the room. Please try again."
         ),
       });
     }

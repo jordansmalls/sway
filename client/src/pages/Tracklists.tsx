@@ -84,13 +84,21 @@ export default function Tracklists() {
     try {
       await updateMutation.mutateAsync({ tracklistId: item._id, visibility: isPublic ? "public" : "private" })
       toast.success(isPublic ? "Tracklist is public" : "Tracklist is private", {
+        flaggedTitle: isPublic ? "Tracklist Is Public!" : "Tracklist Is Private.",
         description: isPublic
+          ? `"${item.title}" is now visible to everyone on Sway.`
+          : `"${item.title}" is now only visible to you.`,
+        flaggedDescription: isPublic
           ? `"${item.title}" is now visible to everyone on Sway.`
           : `"${item.title}" is now only visible to you.`,
         flagGatedDescription: true,
       })
     } catch (error) {
-      toast.error("Could not change visibility", { description: getApiErrorMessage(error, "Please try again.") })
+      toast.error("Could not change visibility", {
+        flaggedTitle: "Oops. Couldn't change visibility.",
+        description: getApiErrorMessage(error, "Please try again."),
+        flaggedDescription: getApiErrorMessage(error, "Something went wrong, please try again."),
+      })
     } finally {
       setPendingVisibilityIds((current) => {
         const next = new Set(current)
@@ -104,7 +112,11 @@ export default function Tracklists() {
     if (!deleting) return
     try {
       await deleteMutation.mutateAsync(deleting._id)
-      toast.success("Tracklist deleted", { description: `${deleting.title} was permanently deleted.` })
+      toast.success("Tracklist deleted", {
+        flaggedTitle: "Tracklist Deleted.",
+        description: `${deleting.title} was permanently deleted.`,
+        flaggedDescription: `${deleting.title} has been permanently deleted.`,
+      })
       if (selected?._id === deleting._id) {
         setDetailOpen(false)
         setSelected(null)
@@ -115,7 +127,11 @@ export default function Tracklists() {
       }
       setDeleting(null)
     } catch (error) {
-      toast.error("Could not delete tracklist", { description: getApiErrorMessage(error, "Please try again.") })
+      toast.error("Could not delete tracklist", {
+        flaggedTitle: "Oops! Something went wrong.",
+        description: getApiErrorMessage(error, "Please try again."),
+        flaggedDescription: getApiErrorMessage(error, "We're having trouble, please try again."),
+      })
     }
   }
 
