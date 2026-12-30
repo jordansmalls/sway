@@ -2,8 +2,8 @@ import Request from "../models/request.model.js";
 import Room from "../models/room.model.js";
 import Vote from "../models/vote.model.js";
 
-function failure(status: number, message: string): never {
-    throw Object.assign(new Error(message), { status, expose: true });
+function failure(status: number, message: string, code?: string): never {
+    throw Object.assign(new Error(message), { status, expose: true, ...(code ? { code } : {}) });
 }
 
 export async function castVote(requestId: string, guestId: string) {
@@ -11,7 +11,7 @@ export async function castVote(requestId: string, guestId: string) {
     if (!existing) failure(404, "Request not found.");
     const room = await Room.findById(existing.roomId).select("active");
     if (!room) failure(404, "Room not found.");
-    if (!room.active) failure(409, "This room has ended and is no longer accepting votes.");
+    if (!room.active) failure(409, "This room has ended and is no longer accepting votes.", "ROOM_ENDED");
     if (!["pending", "playing"].includes(existing.status)) failure(409, "This request is no longer in the queue.");
     try {
         await Vote.create({ requestId, roomId: existing.roomId, guestId });
@@ -45,6 +45,6 @@ export async function withQueueAdmission<T>(roomId: string, write: () => Promise
 
 // The room cap applies to everyone; the per-guest cap does not apply to the room's DJ.
 export async function checkQueueCapacity(roomId: string, guestId: string, { roomOwner = false } = {}) {
-    if (await Request.countDocuments({ roomId, status: "pending" }) >= 200) failure(409, "This room's queue is full. Please try again after a track is played.");
-    if (!roomOwner && await Request.countDocuments({ roomId, guestId, status: "pending" }) >= 5) failure(409, "You already have five pending requests in this room.");
+    if (await Request.countDocuments({ roomId, status: "pending" }) >= 200) failure(409, "This room's queue is full. Please try again after a track is played.", "ROOM_QUEUE_FULL");
+    if (!roomOwner && await Request.countDocuments({ roomId, guestId, status: "pending" }) >= 5) failure(409, "You already have five pending requests in this room.", "GUEST_QUEUE_LIMIT");
 }

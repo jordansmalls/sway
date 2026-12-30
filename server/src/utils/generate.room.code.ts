@@ -1,4 +1,8 @@
+import { randomInt } from "node:crypto";
 import Room from "../models/room.model";
+
+const ROOM_CODE_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+const ROOM_CODE_LENGTH = 5;
 
 /**
  * @desc    Generate Room Code
@@ -6,10 +10,9 @@ import Room from "../models/room.model";
  */
 
 const generateRoomCode = () => {
-    const chars = "ABCDEFGHJIKLMNOPQRSTUVWXYZ0123456789";
     let code = "";
-    for (let i = 0; i < 5; ++i) {
-        code += chars.charAt(Math.floor(Math.random() * chars.length));
+    for (let i = 0; i < ROOM_CODE_LENGTH; ++i) {
+        code += ROOM_CODE_CHARS.charAt(randomInt(ROOM_CODE_CHARS.length));
     }
     return code;
 };
@@ -25,7 +28,7 @@ export async function getUniqueRoomCode() {
 
     do {
         code = generateRoomCode();
-        existingRoom = await Room.findOne({ roomCode: code });
+        existingRoom = await Room.exists({ roomCode: code });
     } while (existingRoom);
     return code;
 }

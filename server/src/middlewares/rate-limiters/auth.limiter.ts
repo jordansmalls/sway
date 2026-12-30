@@ -2,7 +2,7 @@ import rateLimit, { ipKeyGenerator } from "express-rate-limit";
 import type { Request } from "express";
 import { createHash } from "node:crypto";
 
-const tooMany = (message: string) => ({ success: false, error: "Too Many Requests", message });
+const tooMany = (message: string) => ({ success: false, code: "RATE_LIMITED", error: "Too Many Requests", message });
 
 /**
  * Strict limit on login and signup, keyed on IP plus the account the route actually uses,

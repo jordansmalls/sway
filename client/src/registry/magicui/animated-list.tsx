@@ -13,15 +13,20 @@ export function AnimatedList({
   ...props
 }: AnimatedListProps) {
   const items = React.Children.toArray(children)
+  const itemOrderKey = items
+    .map((item, idx) =>
+      React.isValidElement(item) && item.key != null ? String(item.key) : String(idx)
+    )
+    .join("|")
   const itemRefs = React.useRef(new Map<string, HTMLDivElement>())
-  const previousPositions = React.useRef(new Map<string, DOMRect>())
+  const previousPositions = React.useRef(new Map<string, { left: number; top: number }>())
 
   React.useLayoutEffect(() => {
-    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches
-    const nextPositions = new Map<string, DOMRect>()
+    const reducedMotion = Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches)
+    const nextPositions = new Map<string, { left: number; top: number }>()
 
     itemRefs.current.forEach((element, key) => {
-      const nextPosition = element.getBoundingClientRect()
+      const nextPosition = { left: element.offsetLeft, top: element.offsetTop }
       nextPositions.set(key, nextPosition)
       const previousPosition = previousPositions.current.get(key)
 
@@ -38,7 +43,7 @@ export function AnimatedList({
     })
 
     previousPositions.current = nextPositions
-  })
+  }, [itemOrderKey])
 
   return (
     <div className={cn("relative", className)} role="list" {...props}>

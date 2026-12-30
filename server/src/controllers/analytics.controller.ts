@@ -7,7 +7,7 @@ import { getLiveGuestCount } from "../services/room-presence";
 import { fetchMostPlayedTracks } from "./global.controller";
 import { popularTracks } from "../utils/popular.tracks";
 
-const validateAnalyticsUser = async (userId: string): Promise<any> => {
+const validateAnalyticsUser = async (userId: string, authenticatedUser?: any): Promise<any> => {
     if (!userId || !mongoose.Types.ObjectId.isValid(userId)) {
         return {
             status: 400,
@@ -17,6 +17,10 @@ const validateAnalyticsUser = async (userId: string): Promise<any> => {
                 message: "We're having trouble, please try again.",
             },
         };
+    }
+
+    if (authenticatedUser?._id && String(authenticatedUser._id) === userId) {
+        return { user: { _id: authenticatedUser._id } };
     }
 
     const user = await User.findById(userId).select("_id").lean();
@@ -84,7 +88,7 @@ export const requestActivity = async (req: any, res: any) => {
         let targetUserId = req.user._id;
 
         if (req.user._id.toString() !== userId) {
-            const validation = await validateAnalyticsUser(userId);
+            const validation = await validateAnalyticsUser(userId, req.user);
 
             if (validation.status) {
                 return res.status(validation.status).json(validation.body);
@@ -413,7 +417,7 @@ export const analyticsSummary = async (req: any, res: any) => {
     const { userId } = req.params;
 
     try {
-        const validation = await validateAnalyticsUser(userId);
+        const validation = await validateAnalyticsUser(userId, req.user);
 
         if (validation.status) {
             return res.status(validation.status).json(validation.body);
@@ -445,7 +449,7 @@ export const mostRequestedSongs = async (req: any, res: any) => {
     const { userId } = req.params;
 
     try {
-        const validation = await validateAnalyticsUser(userId);
+        const validation = await validateAnalyticsUser(userId, req.user);
 
         if (validation.status) {
             return res.status(validation.status).json(validation.body);
@@ -481,7 +485,7 @@ export const mostPlayedSongs = async (req: any, res: any) => {
     const { userId } = req.params;
 
     try {
-        const validation = await validateAnalyticsUser(userId);
+        const validation = await validateAnalyticsUser(userId, req.user);
 
         if (validation.status) {
             return res.status(validation.status).json(validation.body);
@@ -517,7 +521,7 @@ export const mostUpvotedSongs = async (req: any, res: any) => {
     const { userId } = req.params;
 
     try {
-        const validation = await validateAnalyticsUser(userId);
+        const validation = await validateAnalyticsUser(userId, req.user);
 
         if (validation.status) {
             return res.status(validation.status).json(validation.body);
@@ -557,7 +561,7 @@ export const recommendedTracks = async (req: any, res: any) => {
     const { userId } = req.params;
 
     try {
-        const validation = await validateAnalyticsUser(userId);
+        const validation = await validateAnalyticsUser(userId, req.user);
 
         if (validation.status) {
             return res.status(validation.status).json(validation.body);
@@ -605,7 +609,7 @@ export const roomAttendance = async (req: any, res: any) => {
     const { userId } = req.params;
 
     try {
-        const validation = await validateAnalyticsUser(userId);
+        const validation = await validateAnalyticsUser(userId, req.user);
 
         if (validation.status) {
             return res.status(validation.status).json(validation.body);

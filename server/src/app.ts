@@ -24,11 +24,25 @@ import usageRouter from "./routes/usage.routes";
 
 export const app = express();
 
+app.disable("x-powered-by");
+
 // Railway terminates TLS one proxy hop before the app. This keeps secure
 // request metadata and IP-based rate limits accurate without trusting every hop.
 if (config.node_env === "production") app.set("trust proxy", 1);
 
 const defaultJsonParser = express.json();
+
+// Baseline security headers for every response, including errors and static payloads.
+app.use((_req, res, next) => {
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("X-Frame-Options", "DENY");
+    res.setHeader("Referrer-Policy", "no-referrer");
+    res.setHeader("X-DNS-Prefetch-Control", "off");
+    if (config.node_env === "production") {
+        res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+    }
+    next();
+});
 
 // Log first so body-parser failures (malformed or oversized JSON) still get a request ID and a completion line.
 app.use(httpLogger);

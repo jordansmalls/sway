@@ -1,4 +1,4 @@
-import { useState, type KeyboardEvent } from 'react';
+import { useEffect, useRef, useState, type FocusEvent, type KeyboardEvent } from 'react';
 import axios from 'axios';
 import { ArrowLeft, Search, ShieldCheck, Sparkles } from 'lucide-react';
 import { useDebouncedValue } from '../../hooks/use-debounced-value';
@@ -39,6 +39,8 @@ type SearchMode = 'literal' | 'vibe';
 const SpotifySearch = ({ onTrackSelect, allowExplicit = true, roomId }: SpotifySearchProps) => {
   const demo = useDemoSession();
   const [mode, setMode] = useState<SearchMode>('literal');
+  const [isPopoverOpen, setIsPopoverOpen] = useState(false);
+  const containerRef = useRef<HTMLDivElement>(null);
   const [search, setSearch] = useState('');
   const [vibePrompt, setVibePrompt] = useState('');
   const [vibeQuota, setVibeQuota] = useState<{ remaining: number; limit: number } | null>(null);
@@ -60,6 +62,7 @@ const SpotifySearch = ({ onTrackSelect, allowExplicit = true, roomId }: SpotifyS
     onTrackSelect(track);
     setSearch('');
     setVibePrompt('');
+    setIsPopoverOpen(false);
     vibeMutation.reset();
   };
 
@@ -94,6 +97,7 @@ const SpotifySearch = ({ onTrackSelect, allowExplicit = true, roomId }: SpotifyS
   const enterVibeMode = (autoRun = false) => {
     const carried = search.trim();
     setMode('vibe');
+    setIsPopoverOpen(false);
     vibeMutation.reset();
     if (carried) {
       setVibePrompt(carried);
@@ -118,6 +122,49 @@ const SpotifySearch = ({ onTrackSelect, allowExplicit = true, roomId }: SpotifyS
       e.preventDefault();
       e.stopPropagation();
       runVibeSearch();
+    }
+  };
+
+  const hasLiteralPopover =
+    mode === 'literal' &&
+    isPopoverOpen &&
+    (searchQuery.isFetching ||
+      searchQuery.isError ||
+      (canLiteralSearch && searchQuery.isSuccess && literalResults.length === 0) ||
+      literalResults.length > 0);
+
+  useEffect(() => {
+    if (!hasLiteralPopover) return;
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        setIsPopoverOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, { capture: true });
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, { capture: true });
+    };
+  }, [hasLiteralPopover]);
+
+  useEffect(() => {
+    if (!isPopoverOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (!containerRef.current?.contains(event.target as Node)) {
+        setIsPopoverOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+    };
+  }, [isPopoverOpen]);
+
+  const handleLiteralBlur = (event: FocusEvent<HTMLDivElement>) => {
+    const nextFocused = event.relatedTarget as Node | null;
+    if (nextFocused && !containerRef.current?.contains(nextFocused)) {
+      setIsPopoverOpen(false);
     }
   };
 
@@ -146,6 +193,8 @@ const SpotifySearch = ({ onTrackSelect, allowExplicit = true, roomId }: SpotifyS
         <img
           src={track.albumImage}
           alt={`Album art for ${track.name}`}
+          loading="lazy"
+          decoding="async"
           className="size-11 shrink-0 rounded-md bg-muted object-cover"
         />
         <div className="min-w-0 flex-1">
@@ -285,12 +334,20 @@ const SpotifySearch = ({ onTrackSelect, allowExplicit = true, roomId }: SpotifyS
 
   return (
     <div className="w-full space-y-2 tracking-tight">
-      <div className="relative">
+      <div
+        ref={containerRef}
+        className="relative"
+        onBlur={handleLiteralBlur}
+      >
         <div className="relative">
           <Input
             type="text"
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setIsPopoverOpen(true);
+            }}
+            onFocus={() => setIsPopoverOpen(true)}
             placeholder="Search by title or artist"
             aria-label="Search by title or artist"
             maxLength={demo ? 100 : undefined}
@@ -299,7 +356,7 @@ const SpotifySearch = ({ onTrackSelect, allowExplicit = true, roomId }: SpotifyS
           <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
         </div>
 
-        {searchQuery.isFetching && (
+        {isPopoverOpen && searchQuery.isFetching && (
           <div className="absolute z-50 mt-1 w-full rounded-lg bg-popover p-3 text-popover-foreground shadow-md ring-1 ring-foreground/10">
             <div className="flex items-center gap-3 text-sm text-muted-foreground">
               <Spinner className="size-4" />
@@ -308,13 +365,13 @@ const SpotifySearch = ({ onTrackSelect, allowExplicit = true, roomId }: SpotifyS
           </div>
         )}
 
-        {searchQuery.isError && (
+        {isPopoverOpen && searchQuery.isError && (
           <div className="absolute z-50 mt-1 w-full rounded-lg bg-popover p-3 text-sm text-destructive shadow-md ring-1 ring-foreground/10">
             {getApiErrorMessage(searchQuery.error, 'Failed to fetch tracks. Please try again.')}
           </div>
         )}
 
-        {canLiteralSearch && searchQuery.isSuccess && !searchQuery.isFetching && literalResults.length === 0 && (
+        {isPopoverOpen && canLiteralSearch && searchQuery.isSuccess && !searchQuery.isFetching && literalResults.length === 0 && (
           <div className="absolute z-50 mt-1 w-full space-y-2.5 rounded-lg bg-popover p-3 text-sm text-muted-foreground shadow-md ring-1 ring-foreground/10">
             <p>No exact title or artist matches found.</p>
             {showVibeAutoSuggest && (
@@ -335,7 +392,7 @@ const SpotifySearch = ({ onTrackSelect, allowExplicit = true, roomId }: SpotifyS
           </div>
         )}
 
-        {!searchQuery.isFetching && literalResults.length > 0 && (
+        {isPopoverOpen && !searchQuery.isFetching && literalResults.length > 0 && (
           <div className="absolute z-50 mt-1 max-h-80 w-full overflow-y-auto rounded-lg bg-popover p-1 text-popover-foreground shadow-md ring-1 ring-foreground/10">
             {literalResults.map(renderTrackRow)}
             {showVibeAutoSuggest && (

@@ -136,6 +136,11 @@ export const fetchActiveRoomSummary = async (req: ExpressRequest, res: Response)
 const isActiveRoomConflict = (err: any) =>
     err?.code === 11000 && (err.keyPattern?.roomCreator || String(err.message).includes("one_active_room_per_creator"));
 
+const isRoomCodeConflict = (err: any) =>
+    err?.code === 11000 &&
+    !isActiveRoomConflict(err) &&
+    Boolean(err.keyPattern?.roomCode || err.keyValue?.roomCode || String(err.message).includes("roomCode"));
+
 const invalidAllowExplicit = (res: Response) =>
     res.status(400).json({
         success: false,
@@ -150,7 +155,7 @@ const invalidAllowExplicit = (res: Response) =>
  */
 
 export const createRoom = async (req: ExpressRequest, res: Response) => {
-    const { roomName, roomDescription, allowExplicit } = req.body;
+    const { roomName, roomDescription, allowExplicit } = req.body ?? {};
 
     try {
         if (hasModeratorsFlag(req.user) && req.user!.accountRole === "moderator") {
@@ -162,7 +167,12 @@ export const createRoom = async (req: ExpressRequest, res: Response) => {
             });
         }
 
-        if (!roomName || !roomDescription) {
+        if (
+            typeof roomName !== "string" ||
+            typeof roomDescription !== "string" ||
+            !roomName.trim() ||
+            !roomDescription.trim()
+        ) {
             return res.status(400).json({
                 success: false,
                 error: "Invalid Credentials: room name/description missing",
@@ -202,18 +212,30 @@ export const createRoom = async (req: ExpressRequest, res: Response) => {
             });
         }
 
-        // generate room code to use during room creation
-        const roomCode = await getUniqueRoomCode();
+        // Retry a few times if a concurrently created room claimed the generated room code.
+        let newRoom;
+        for (let attempt = 0; attempt < 5; attempt += 1) {
+            const roomCode = await getUniqueRoomCode();
+            try {
+                // The one_active_room_per_creator index rejects a second active room, even under concurrent creates.
+                newRoom = await Room.create({
+                    roomName,
+                    roomDescription,
+                    roomCode,
+                    roomCreator: req.user!._id,
+                    active: true,
+                    allowExplicit,
+                });
+                break;
+            } catch (err) {
+                if (isRoomCodeConflict(err) && attempt < 4) continue;
+                throw err;
+            }
+        }
 
-        // The one_active_room_per_creator index rejects a second active room, even under concurrent creates.
-        const newRoom = await Room.create({
-            roomName,
-            roomDescription,
-            roomCode,
-            roomCreator: req.user!._id,
-            active: true,
-            allowExplicit,
-        });
+        if (!newRoom) {
+            throw new Error("Unable to generate a unique room code.");
+        }
 
         // The new room has no ID in the URL or body; expose it to the request log.
         res.locals.roomId = String(newRoom._id);
@@ -269,7 +291,7 @@ export const createRoom = async (req: ExpressRequest, res: Response) => {
  */
 
 export const updateRoom = async (req: ExpressRequest<{ roomId: string }>, res: Response) => {
-    const { roomName, roomDescription, allowExplicit } = req.body;
+    const { roomName, roomDescription, allowExplicit } = req.body ?? {};
     const userId = req.user!._id;
     const { roomId } = req.params;
 
@@ -283,12 +305,28 @@ export const updateRoom = async (req: ExpressRequest<{ roomId: string }>, res: R
             });
         }
 
+        if (roomName !== undefined && typeof roomName !== "string") {
+            return res.status(400).json({
+                success: false,
+                error: "Invalid Credentials: invalid room name",
+                message: "Room name must be a string.",
+            });
+        }
+
+        if (roomDescription !== undefined && typeof roomDescription !== "string") {
+            return res.status(400).json({
+                success: false,
+                error: "Invalid Credentials: invalid room description",
+                message: "Room description must be a string.",
+            });
+        }
+
         if (allowExplicit !== undefined && typeof allowExplicit !== "boolean") {
             return invalidAllowExplicit(res);
         }
 
         // Find room and validate authorization
-        const room = await Room.findById(roomId);
+        const room = await Room.findById(roomId).select("-roomQr");
 
         if (!room) {
             return res.status(404).json({
@@ -313,7 +351,7 @@ export const updateRoom = async (req: ExpressRequest<{ roomId: string }>, res: R
         if (allowExplicit !== undefined) update.allowExplicit = allowExplicit;
 
         const canonicalRoomId = String(room._id);
-        const write = () => Room.findByIdAndUpdate(room._id, update, { new: true, runValidators: true });
+        const write = () => Room.findByIdAndUpdate(room._id, update, { new: true, runValidators: true }).select("-roomQr");
         // Wait for in-flight admissions, so no request checked against the old setting is written after this saves.
         const updatedRoom = allowExplicit === undefined ? await write() : await withQueueAdmission(canonicalRoomId, write);
 
@@ -355,11 +393,11 @@ export const updateRoom = async (req: ExpressRequest<{ roomId: string }>, res: R
  */
 
 export const joinRoom = async (req: ExpressRequest, res: Response) => {
-    const { roomCode } = req.body;
+    const { roomCode } = req.body ?? {};
 
     try {
         // check if room code is provided
-        if (!roomCode) {
+        if (typeof roomCode !== "string" || !roomCode.trim()) {
             return res.status(400).json({
                 success: false,
                 error: "Invalid Credentials: roomCode missing",
@@ -371,7 +409,7 @@ export const joinRoom = async (req: ExpressRequest, res: Response) => {
         const formattedRoomCode = roomCode.trim().toUpperCase();
 
         // find room with associated with requested roomCode
-        const room = await Room.findOne({ roomCode: formattedRoomCode });
+        const room = await Room.findOne({ roomCode: formattedRoomCode }).select("-roomQr");
 
         if (!room) {
             return res.status(404).json({
@@ -424,7 +462,7 @@ export const joinRoom = async (req: ExpressRequest, res: Response) => {
 
 export const endRoom = async (req: ExpressRequest, res: Response, next: NextFunction) => {
 
-    const { roomId } = req.body;
+    const { roomId } = req.body ?? {};
     const userId = req.user!._id;
 
     try {
@@ -432,40 +470,45 @@ export const endRoom = async (req: ExpressRequest, res: Response, next: NextFunc
             throw Object.assign(new Error("Room ID is invalid."), { status: 400, expose: true });
         }
 
-        const now = new Date();
+        const canonicalRoomId = String(roomId).toLowerCase();
+        const ended = await withQueueAdmission(canonicalRoomId, async () => {
+            const now = new Date();
 
-        // One conditional write: only the owner can end it, and only once.
-        const ended = await Room.findOneAndUpdate(
-            { _id: roomId, roomCreator: userId, active: true },
-            { active: false, endedAt: now },
-            { returnDocument: "after" },
-        );
+            // One conditional write: only the owner can end it, and only once.
+            const room = await Room.findOneAndUpdate(
+                { _id: roomId, roomCreator: userId, active: true },
+                { active: false, endedAt: now },
+                { returnDocument: "after" },
+            ).select("-roomQr");
 
-        if (!ended) {
-            // Explain the rejection without changing anything.
-            const room = await Room.findById(roomId).select("roomCreator active").lean();
             if (!room) {
-                throw Object.assign(new Error("Room not found."), { status: 404, expose: true });
+                // Explain the rejection without changing anything.
+                const existingRoom = await Room.findById(roomId).select("roomCreator active").lean();
+                if (!existingRoom) {
+                    throw Object.assign(new Error("Room not found."), { status: 404, expose: true });
+                }
+                if (existingRoom.roomCreator.toString() !== userId.toString()) {
+                    throw Object.assign(new Error("You are not authorized to end this room."), { status: 403, expose: true });
+                }
+                throw Object.assign(new Error("Room has already ended."), { status: 409, expose: true });
             }
-            if (room.roomCreator.toString() !== userId.toString()) {
-                throw Object.assign(new Error("You are not authorized to end this room."), { status: 403, expose: true });
-            }
-            throw Object.assign(new Error("Room has already ended."), { status: 409, expose: true });
-        }
 
-        // Finalize any track currently marked as playing when the room closes.
-        await Request.updateMany(
-            { roomId: ended._id, status: "playing", playedAt: null },
-            { $set: { status: "played", completedAt: now, playedAt: now }, $unset: { demotedRequestId: "" } },
-        );
-        await Request.updateMany(
-            { roomId: ended._id, status: "playing" },
-            { $set: { status: "played", completedAt: now }, $unset: { demotedRequestId: "" } },
-        );
+            // Finalize any track currently marked as playing when the room closes.
+            await Request.updateMany(
+                { roomId: room._id, status: "playing", playedAt: null },
+                { $set: { status: "played", completedAt: now, playedAt: now }, $unset: { demotedRequestId: "" } },
+            );
+            await Request.updateMany(
+                { roomId: room._id, status: "playing" },
+                { $set: { status: "played", completedAt: now }, $unset: { demotedRequestId: "" } },
+            );
+
+            return room;
+        });
 
         clearRoomPresence(String(ended._id));
         clearBoothPresence(String(ended._id));
-        emitRoomEnded(roomId);
+        emitRoomEnded(String(ended._id));
         trackEvent("room_ended", undefined, { roomId: String(ended._id) });
 
         void triggerRoomRecapGeneration(ended._id).catch((err) => {
@@ -496,11 +539,11 @@ export const deleteRoom = async (req: ExpressRequest<{ roomId: string }>, res: R
         // Use the authenticated identity, never a client-supplied owner ID.
         const userId = req.user!._id;
 
-        if (!roomId) {
+        if (typeof roomId !== "string" || !mongoose.Types.ObjectId.isValid(roomId)) {
             return res.status(400).json({
                 success: false,
-                error: "Invalid Credentials: room ID is required",
-                message: "Oops! We're having trouble, try again.",
+                error: "Invalid Credentials: invalid room id",
+                message: "Oops! Invalid room ID.",
             });
         }
 
@@ -574,10 +617,10 @@ export const deleteRoom = async (req: ExpressRequest<{ roomId: string }>, res: R
  */
 
 export const fetchRoomDetails = async (req: ExpressRequest<{ roomCode: string }>, res: Response) => {
-    const { roomCode } = req.params;
+    const roomCode = req.params.roomCode?.trim().toUpperCase();
 
     try {
-        const room = await Room.findOne({ roomCode });
+        const room = await Room.findOne({ roomCode }).select("-roomQr");
 
         if (!room) {
             return res.status(404).json({
@@ -648,7 +691,7 @@ export const fetchRoomRecap = async (req: ExpressRequest<{ roomCode: string }>, 
     }
 
     try {
-        const room = await Room.findOne({ roomCode }).lean();
+        const room = await Room.findOne({ roomCode }).select("-roomQr").lean();
 
         if (!room) {
             return res.status(404).json({
@@ -710,7 +753,7 @@ export const generateRoomRecapAi = async (req: ExpressRequest<{ roomCode: string
     }
 
     try {
-        const room = await Room.findOne({ roomCode }).lean();
+        const room = await Room.findOne({ roomCode }).select("-roomQr").lean();
 
         if (!room) {
             return res.status(404).json({
@@ -810,7 +853,7 @@ export const fetchRoomQrPng = async (req: ExpressRequest<{ roomCode: string }>, 
             });
         }
 
-        const room = await Room.findOne({ roomCode });
+        const room = await Room.findOne({ roomCode }).select("roomCode");
 
         if (!room) {
             return res.status(404).json({
@@ -842,7 +885,7 @@ export const fetchRoomQrPng = async (req: ExpressRequest<{ roomCode: string }>, 
  */
 
 export const fetchRoomRequests = async (req: ExpressRequest<{ roomCode: string }>, res: Response) => {
-    const { roomCode } = req.params;
+    const roomCode = req.params.roomCode?.trim().toUpperCase();
 
     if (!roomCode) {
         return res.status(400).json({
@@ -853,7 +896,7 @@ export const fetchRoomRequests = async (req: ExpressRequest<{ roomCode: string }
     }
 
     try {
-        const room = await Room.findOne({ roomCode });
+        const room = await Room.findOne({ roomCode }).select("_id");
 
         if (!room) {
             return res.status(404).json({
@@ -908,7 +951,7 @@ export const fetchRoomRequests = async (req: ExpressRequest<{ roomCode: string }
  */
 
 export const fetchRoomPlayedRequests = async (req: ExpressRequest<{ roomCode: string }>, res: Response) => {
-    const { roomCode } = req.params;
+    const roomCode = req.params.roomCode?.trim().toUpperCase();
 
     if (!roomCode) {
         return res.status(400).json({
@@ -919,7 +962,7 @@ export const fetchRoomPlayedRequests = async (req: ExpressRequest<{ roomCode: st
     }
 
     try {
-        const room = await Room.findOne({ roomCode });
+        const room = await Room.findOne({ roomCode }).select("_id");
 
         if (!room) {
             return res.status(404).json({
@@ -930,9 +973,7 @@ export const fetchRoomPlayedRequests = async (req: ExpressRequest<{ roomCode: st
         }
 
         // find only played requests, in play order
-        const requests = await Request.find({ roomId: room._id, status: "played" })
-            .sort({ playedAt: 1 })
-            .populate("track");
+        const requests = await Request.find({ roomId: room._id, status: "played" }).sort({ playedAt: 1 });
 
         const data = requests.map((req) => {
             const track = req.track;
@@ -959,8 +1000,10 @@ export const fetchRoomPlayedRequests = async (req: ExpressRequest<{ roomCode: st
         });
     } catch (err) {
         req.log.error({ err }, "There was an error fetching a room's played requests with spotify information");
-        return res
-            .status(500)
-            .json({ message: "We're having trouble, please try again. Thank you." });
+        return res.status(500).json({
+            success: false,
+            error: "Internal Server Error",
+            message: "We're having trouble, please try again. Thank you.",
+        });
     }
 };

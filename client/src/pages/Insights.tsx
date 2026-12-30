@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { lazy, Suspense, useState } from "react"
 import { useSearchParams } from "react-router-dom"
 import {
   BarChart3,
@@ -25,7 +25,6 @@ import {
 import { useLibraryTrendsQuery } from "@/api/library"
 import { TracklistExportDropdown } from "@/components/dropdowns/tracklist-export-dropdown"
 import { DeepInsightsStudio } from "@/components/insights/deep-insights-studio"
-import { LibraryImportDialog } from "@/components/library/library-import-dialog"
 import { LibraryTrendsSection } from "@/components/library/library-trends-section"
 import { Button } from "@/components/ui/button"
 import {
@@ -52,6 +51,12 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import { useCurrentUser, useInactiveRoomsQuery } from "@/api/users"
+
+const LibraryImportDialog = lazy(() =>
+  import("@/components/library/library-import-dialog").then((m) => ({
+    default: m.LibraryImportDialog,
+  }))
+)
 
 const dateFormatter = new Intl.DateTimeFormat("en", {
   month: "short",
@@ -221,6 +226,8 @@ function GlobalTracksTable({
                     <img
                       src={track.albumArtUrl}
                       alt=""
+                      loading="lazy"
+                      decoding="async"
                       className="size-10 rounded-md object-cover"
                     />
                   ) : (
@@ -305,6 +312,8 @@ function SongsTable({
                   <img
                     src={song.albumArtUrl}
                     alt=""
+                    loading="lazy"
+                    decoding="async"
                     className="size-10 rounded-md object-cover"
                   />
                 ) : (
@@ -347,6 +356,12 @@ export default function Insights() {
   const activeView: "deep" | "live" =
     searchParams.get("view") === "live" ? "live" : "deep"
   const [importDialogOpen, setImportDialogOpen] = useState(false)
+  const [hasOpenedImport, setHasOpenedImport] = useState(false)
+
+  const openImportDialog = () => {
+    setHasOpenedImport(true)
+    setImportDialogOpen(true)
+  }
 
   const setActiveView = (view: "deep" | "live") => {
     setSearchParams(
@@ -510,7 +525,7 @@ export default function Insights() {
                 size="sm"
                 variant="outline"
                 className="hidden gap-1.5 md:inline-flex"
-                onClick={() => setImportDialogOpen(true)}
+                onClick={openImportDialog}
               >
                 <Upload className="size-3.5" />
                 Import Crates
@@ -530,7 +545,7 @@ export default function Insights() {
             <DeepInsightsStudio
               userId={userId}
               username={user?.username}
-              onOpenImport={() => setImportDialogOpen(true)}
+              onOpenImport={openImportDialog}
             />
           ) : (
             <>
@@ -851,7 +866,7 @@ export default function Insights() {
                   trends={libraryTrendsQuery.data?.trends}
                   isLoading={libraryTrendsQuery.isLoading && Boolean(userId)}
                   isError={libraryTrendsQuery.isError}
-                  onOpenImport={() => setImportDialogOpen(true)}
+                  onOpenImport={openImportDialog}
                   compact
                 />
               </section>
@@ -1018,10 +1033,17 @@ export default function Insights() {
             </>
           )}
         </div>
-        <LibraryImportDialog
-          open={importDialogOpen}
-          onOpenChange={setImportDialogOpen}
-        />
+        {(hasOpenedImport || importDialogOpen) && (
+          <Suspense fallback={null}>
+            <LibraryImportDialog
+              open={importDialogOpen}
+              onOpenChange={(open) => {
+                if (open) setHasOpenedImport(true)
+                setImportDialogOpen(open)
+              }}
+            />
+          </Suspense>
+        )}
     </>
   );
 }

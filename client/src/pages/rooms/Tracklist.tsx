@@ -149,7 +149,7 @@ function SetStack({ tracks }: { tracks: QueueRequest[] }) {
             style={{ left: `${index * 34}px`, top: `${index * 18}px`, transform: `rotate(${(index - 1) * 7}deg)` }}
           >
             {track?.albumArtUrl ? (
-              <img src={track.albumArtUrl} alt="" className="size-full object-cover" />
+              <img src={track.albumArtUrl} alt="" decoding="async" className="size-full object-cover" />
             ) : (
               <div className="grid size-full place-items-center"><Music2 className="size-7 text-muted-foreground" /></div>
             )}
@@ -178,7 +178,7 @@ function TrackRow({ track, index }: { track: QueueRequest; index: number }) {
         </span>
         <div className="size-[52px] overflow-hidden rounded-lg bg-muted sm:size-14">
           {track.albumArtUrl ? (
-            <img src={track.albumArtUrl} alt="" className="size-full object-cover" />
+            <img src={track.albumArtUrl} alt="" loading="lazy" decoding="async" className="size-full object-cover" />
           ) : (
             <div className="grid size-full place-items-center"><Music2 className="size-4 text-muted-foreground" /></div>
           )}

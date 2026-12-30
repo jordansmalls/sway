@@ -6,11 +6,13 @@ import { app } from "../src/app";
 import { CREDENTIAL_IP_LIMIT, CREDENTIAL_LIMIT, credentialIpLimiter, PASSWORD_RESET_IP_LIMIT, PASSWORD_RESET_REQUEST_LIMIT, passwordResetAttemptLimiter, passwordResetIpLimiter } from "../src/middlewares/rate-limiters/auth.limiter";
 import { DJ_LIMIT } from "../src/middlewares/rate-limiters/dj.limiter";
 import { PUBLIC_READ_LIMIT, publicReadLimiter } from "../src/middlewares/rate-limiters/public-read.limiter";
+import { roomReadLimiter } from "../src/middlewares/rate-limiters/room-read.limiter";
 
 // This suite uses the production audience limiters; setup.ts mocks them everywhere else.
 vi.unmock("../src/middlewares/rate-limiters/auth.limiter.ts");
 vi.unmock("../src/middlewares/rate-limiters/dj.limiter.ts");
 vi.unmock("../src/middlewares/rate-limiters/public-read.limiter.ts");
+vi.unmock("../src/middlewares/rate-limiters/room-read.limiter.ts");
 
 const loopbackKey = ipKeyGenerator("127.0.0.1");
 // One server bound to 127.0.0.1 for the whole suite. Supertest's per-request wildcard listeners can share a
@@ -57,6 +59,7 @@ beforeEach(async () => {
     prefix += 1;
     await credentialIpLimiter.resetKey(loopbackKey);
     await publicReadLimiter.resetKey(loopbackKey);
+    await roomReadLimiter.resetKey(loopbackKey);
     await passwordResetIpLimiter.resetKey(loopbackKey);
     await passwordResetAttemptLimiter.resetKey(loopbackKey);
 });

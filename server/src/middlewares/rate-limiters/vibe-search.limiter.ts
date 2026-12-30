@@ -13,6 +13,7 @@ export const vibeSearchIpLimiter = rateLimit({
     limit: VIBE_SEARCH_IP_LIMIT,
     message: {
         success: false,
+        code: "RATE_LIMITED",
         error: "Too Many Requests",
         message: "Too many Vibe Searches from this network right now. Try searching by title or artist.",
     },

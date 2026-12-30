@@ -285,6 +285,8 @@ function TrackMiniList({
             <img
               src={track.albumArtUrl}
               alt=""
+              loading="lazy"
+              decoding="async"
               className="size-9 shrink-0 rounded-md object-cover"
             />
           ) : (

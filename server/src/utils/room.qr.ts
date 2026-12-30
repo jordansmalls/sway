@@ -4,61 +4,95 @@ export const PUBLIC_APP_ORIGIN = "https://app.sway.onl";
 
 const MAX_CACHE_ENTRIES = 500;
 
-const qrDataUrlCache = new Map<string, string>();
-const qrBufferCache = new Map<string, Buffer>();
+type QrFormat = "dataUrl" | "pngBuffer";
+
+type QrCacheEntry = Partial<Record<QrFormat, string | Buffer>>;
+
+const qrCache = new Map<string, QrCacheEntry>();
+const inFlight = new Map<string, Promise<string | Buffer>>();
 
 const normalizeRoomCode = (roomCode: string) => roomCode.trim().toUpperCase();
 
-const cacheGet = <T>(cache: Map<string, T>, key: string): T | undefined => {
-    const value = cache.get(key);
-    if (value === undefined) return undefined;
-    cache.delete(key);
-    cache.set(key, value);
-    return value;
+const normalizeOrigin = (origin: string) => origin.trim().replace(/\/+$/, "") || PUBLIC_APP_ORIGIN;
+
+const cacheKey = (normalizedRoomCode: string, origin: string) => `${origin}|${normalizedRoomCode}`;
+
+const cacheGet = (key: string): QrCacheEntry | undefined => {
+    const entry = qrCache.get(key);
+    if (entry === undefined) return undefined;
+    qrCache.delete(key);
+    qrCache.set(key, entry);
+    return entry;
 };
 
-const cacheSet = <T>(cache: Map<string, T>, key: string, value: T) => {
-    if (cache.has(key)) cache.delete(key);
-    cache.set(key, value);
-    if (cache.size > MAX_CACHE_ENTRIES) {
-        const oldest = cache.keys().next().value;
-        if (oldest !== undefined) cache.delete(oldest);
+const cacheMerge = (key: string, patch: QrCacheEntry) => {
+    const existing = qrCache.get(key);
+    if (existing !== undefined) qrCache.delete(key);
+    qrCache.set(key, { ...existing, ...patch });
+    if (qrCache.size > MAX_CACHE_ENTRIES) {
+        const oldest = qrCache.keys().next().value;
+        if (oldest !== undefined) qrCache.delete(oldest);
     }
 };
 
-export function generateRoomQr(roomCode: string): Promise<string> {
-    const normalizedRoomsCode = normalizeRoomCode(roomCode);
-    const cached = cacheGet(qrDataUrlCache, normalizedRoomsCode);
+const generateQr = (
+    roomCode: string,
+    origin: string,
+    format: QrFormat,
+    encode: (url: string) => Promise<string | Buffer>,
+): Promise<string | Buffer> => {
+    const normalizedRoomCode = normalizeRoomCode(roomCode);
+    const normalizedOrigin = normalizeOrigin(origin);
+    const key = cacheKey(normalizedRoomCode, normalizedOrigin);
+    const cached = cacheGet(key)?.[format];
     if (cached !== undefined) return Promise.resolve(cached);
 
-    return QRCode.toDataURL(`${PUBLIC_APP_ORIGIN}/room/${normalizedRoomsCode}`, {
-        errorCorrectionLevel: "H",
-        type: "image/png",
-        width: 300,
-        margin: 2,
-    }).then((dataUrl) => {
-        cacheSet(qrDataUrlCache, normalizedRoomsCode, dataUrl);
-        return dataUrl;
-    });
+    const flightKey = `${key}|${format}`;
+    const pending = inFlight.get(flightKey);
+    if (pending) return pending;
+
+    const promise: Promise<string | Buffer> = encode(`${normalizedOrigin}/room/${normalizedRoomCode}`)
+        .then((value) => {
+            cacheMerge(key, { [format]: value });
+            return value;
+        })
+        .finally(() => {
+            if (inFlight.get(flightKey) === promise) inFlight.delete(flightKey);
+        });
+
+    inFlight.set(flightKey, promise);
+    return promise;
+};
+
+export async function generateRoomQr(
+    roomCode: string,
+    origin = PUBLIC_APP_ORIGIN,
+): Promise<string> {
+    return (await generateQr(roomCode, origin, "dataUrl", (url) =>
+        QRCode.toDataURL(url, {
+            errorCorrectionLevel: "H",
+            type: "image/png",
+            width: 300,
+            margin: 2,
+        }),
+    )) as string;
 }
 
-export function generateRoomQrBuffer(roomCode: string): Promise<Buffer> {
-    const normalizedRoomsCode = normalizeRoomCode(roomCode);
-    const cached = cacheGet(qrBufferCache, normalizedRoomsCode);
-    if (cached !== undefined) return Promise.resolve(cached);
-
-    return QRCode.toBuffer(`${PUBLIC_APP_ORIGIN}/room/${normalizedRoomsCode}`, {
-        errorCorrectionLevel: "H",
-        type: "png",
-        width: 300,
-        margin: 2,
-    }).then((buffer) => {
-        cacheSet(qrBufferCache, normalizedRoomsCode, buffer);
-        return buffer;
-    });
+export async function generateRoomQrBuffer(
+    roomCode: string,
+    origin = PUBLIC_APP_ORIGIN,
+): Promise<Buffer> {
+    return (await generateQr(roomCode, origin, "pngBuffer", (url) =>
+        QRCode.toBuffer(url, {
+            errorCorrectionLevel: "H",
+            type: "png",
+            width: 300,
+            margin: 2,
+        }),
+    )) as Buffer;
 }
 
 export function clearRoomQrCache() {
-    qrDataUrlCache.clear();
-    qrBufferCache.clear();
+    qrCache.clear();
+    inFlight.clear();
 }

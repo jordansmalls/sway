@@ -33,6 +33,11 @@ vi.mock("../src/middlewares/rate-limiters/public-read.limiter.ts", () => ({
     publicReadLimiter: pass,
 }));
 
+vi.mock("../src/middlewares/rate-limiters/room-read.limiter.ts", () => ({
+    ROOM_READ_LIMIT: 600,
+    roomReadLimiter: pass,
+}));
+
 vi.mock("../src/middlewares/rate-limiters/spotify.limiter.ts", () => ({
     SPOTIFY_GUEST_LIMIT: 60,
     SPOTIFY_IP_LIMIT: 1200,

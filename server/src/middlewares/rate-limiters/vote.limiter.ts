@@ -1,7 +1,7 @@
 import type { Request, Response } from "express";
 import rateLimit from "express-rate-limit";
 
-const tooMany = (message: string) => ({ success: false, error: "Too Many Requests", message });
+const tooMany = (message: string) => ({ success: false, code: "RATE_LIMITED", error: "Too Many Requests", message });
 
 // Both guest writes share these stores. The IP ceiling accommodates venue Wi-Fi.
 // A DJ adding to their own room (identifyRoomOwner) is not a guest; the DJ limiter covers them.

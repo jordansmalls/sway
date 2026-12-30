@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Play, RotateCcw, Check, Trash2, Music, ThumbsUp, PackageOpen, History, Star, StickyNote } from 'lucide-react';
 import { useParams } from 'react-router-dom';
 import { ScrollArea } from '@/components/ui/scroll-area';
@@ -113,7 +113,7 @@ interface AdminRequestRowProps {
   hasLibrary: boolean;
 }
 
-const AdminRequestRow = ({
+const AdminRequestRow = React.memo(function AdminRequestRow({
   request,
   index,
   statusLabel,
@@ -126,7 +126,7 @@ const AdminRequestRow = ({
   actionPending,
   crateMatch,
   hasLibrary,
-}: AdminRequestRowProps) => {
+}: AdminRequestRowProps) {
   const playedTime =
     request.status === 'played'
       ? formatTimeOfDay(request.playedAt) || formatTimeOfDay(request.updatedAt)
@@ -151,6 +151,8 @@ const AdminRequestRow = ({
               <img
                 src={request.track.albumArtUrl}
                 alt={`Album art for ${request.track.title}`}
+                loading="lazy"
+                decoding="async"
                 className="size-11 shrink-0 rounded-md object-cover"
               />
             </a>
@@ -332,7 +334,7 @@ const AdminRequestRow = ({
       </div>
     </div>
   );
-};
+});
 
 const RequestListAdmin: React.FC = () => {
   const demo = useDemoSession();
@@ -350,6 +352,10 @@ const RequestListAdmin: React.FC = () => {
   const undoPlayingMutation = useUndoRequestPlayingMutation();
   const updateBoothMetaMutation = useUpdateRequestBoothMetaMutation();
   const inFlightRef = useRef(new Set<string>());
+  const requestsRef = useRef<SongRequest[] | undefined>(undefined);
+  useEffect(() => {
+    requestsRef.current = requestsQuery.data?.requests;
+  }, [requestsQuery.data?.requests]);
   const [pendingIds, setPendingIds] = useState<ReadonlySet<string>>(new Set());
   const [activeTab, setActiveTab] = useState<AdminRequestTab>('queue');
   const [flaggedOnly, setFlaggedOnly] = useState(false);
@@ -357,144 +363,167 @@ const RequestListAdmin: React.FC = () => {
   const [noteDraft, setNoteDraft] = useState('');
   const queueTabRef = useRef<HTMLButtonElement>(null);
   const playedTabRef = useRef<HTMLButtonElement>(null);
+  const { mutateAsync: undoMarkAsPlaying } = undoPlayingMutation;
+  const { mutateAsync: markAsPlaying } = markPlayingMutation;
+  const { mutateAsync: markAsPlayed } = markPlayedMutation;
+  const { mutateAsync: removeRequest } = removeRequestMutation;
+  const { mutateAsync: updateBoothMeta } = updateBoothMetaMutation;
 
-  const runRowAction = async <T,>(requestId: string, action: () => Promise<T>): Promise<T | undefined> => {
-    if (inFlightRef.current.has(requestId)) return undefined;
-    inFlightRef.current.add(requestId);
-    setPendingIds(new Set(inFlightRef.current));
-    try {
-      return await action();
-    } finally {
-      inFlightRef.current.delete(requestId);
+  const runRowAction = useCallback(
+    async function executeRowAction<T>(requestId: string, action: () => Promise<T>): Promise<T | undefined> {
+      if (inFlightRef.current.has(requestId)) return undefined;
+      inFlightRef.current.add(requestId);
       setPendingIds(new Set(inFlightRef.current));
-    }
-  };
-
-  const handleUndoMarkAsPlaying = (requestId: string) =>
-    runRowAction(requestId, async () => {
       try {
-        await undoPlayingMutation.mutateAsync({ requestId });
-      } catch (error) {
-        toast.error("Couldn't undo now playing", {
-          description: getApiErrorMessage(error, 'The playback change was not undone. Please try again.'),
-        });
+        return await action();
+      } finally {
+        inFlightRef.current.delete(requestId);
+        setPendingIds(new Set(inFlightRef.current));
       }
-    });
+    },
+    []
+  );
 
-  const handleMarkAsPlaying = (requestId: string) => {
-    if (inFlightRef.current.has(requestId)) return;
-    const target = requestsQuery.data?.requests.find((item) => item._id === requestId);
-    const isReplay = target?.status === 'played';
-    const toastId = !isReplay ? `playing-${requestId}` : undefined;
-
-    const settled = runRowAction(requestId, async () => {
-      try {
-        const result = await markPlayingMutation.mutateAsync({ requestId });
-        if (result.changed === false && toastId) {
-          toast.dismiss(toastId);
+  const handleUndoMarkAsPlaying = useCallback(
+    (requestId: string) =>
+      runRowAction(requestId, async () => {
+        try {
+          await undoMarkAsPlaying({ requestId });
+        } catch (error) {
+          toast.error("Couldn't undo now playing", {
+            description: getApiErrorMessage(error, 'The playback change was not undone. Please try again.'),
+          });
         }
-        return result;
-      } catch (error) {
-        toast.error("Couldn't update now playing", {
-          ...(toastId ? { id: toastId } : {}),
-          description: getApiErrorMessage(error, 'The track status was not changed. Please try again.'),
-        });
-        return undefined;
-      }
-    });
+      }),
+    [runRowAction, undoMarkAsPlaying]
+  );
 
-    const showUndoToast = (title: string, artist: string, id?: string) => {
-      let undoTriggered = false;
-      const shownId = toast.success(demo ? 'Now playing in your demo' : 'Now playing', {
-        ...(id ? { id } : {}),
-        description: demo
-          ? `${title} by ${artist} is now at the top of the room. No audio is played.`
-          : `${title} by ${artist}`,
-        action: {
-          label: 'Undo',
-          onClick: () => {
-            if (undoTriggered) return;
-            undoTriggered = true;
-            toast.dismiss(shownId);
-            void settled.then((result) => {
-              if (!result || result.changed === false) return;
-              void handleUndoMarkAsPlaying(result.request._id);
-            });
-          },
-        },
+  const handleMarkAsPlaying = useCallback(
+    (requestId: string) => {
+      if (inFlightRef.current.has(requestId)) return;
+      const target = requestsRef.current?.find((item) => item._id === requestId);
+      const isReplay = target?.status === 'played';
+      const toastId = !isReplay ? `playing-${requestId}` : undefined;
+
+      const settled = runRowAction(requestId, async () => {
+        try {
+          const result = await markAsPlaying({ requestId });
+          if (result.changed === false && toastId) {
+            toast.dismiss(toastId);
+          }
+          return result;
+        } catch (error) {
+          toast.error("Couldn't update now playing", {
+            ...(toastId ? { id: toastId } : {}),
+            description: getApiErrorMessage(error, 'The track status was not changed. Please try again.'),
+          });
+          return undefined;
+        }
       });
-    };
 
-    if (!isReplay && target) {
-      showUndoToast(target.track.title, target.track.artist, toastId);
-      return;
-    }
-
-    void settled.then((result) => {
-      if (!result || result.changed === false) return;
-      showUndoToast(result.request.track.title, result.request.track.artist);
-    });
-  };
-
-  const handleMarkAsPlayed = (requestId: string) =>
-    runRowAction(requestId, async () => {
-      const track = requestsQuery.data?.requests.find((item) => item._id === requestId)?.track;
-      const toastId = `played-${requestId}`;
-
-      try {
-        await markPlayedMutation.mutateAsync({ requestId });
-        toast.success('Track marked as played', {
-          id: toastId,
-          description: track
-            ? `${track.title} by ${track.artist} is now in the room's tracklist.`
-            : "The track is now in the room's tracklist.",
+      const showUndoToast = (title: string, artist: string, id?: string) => {
+        let undoTriggered = false;
+        const shownId = toast.success(demo ? 'Now playing in your demo' : 'Now playing', {
+          ...(id ? { id } : {}),
+          description: demo
+            ? `${title} by ${artist} is now at the top of the room. No audio is played.`
+            : `${title} by ${artist}`,
+          action: {
+            label: 'Undo',
+            onClick: () => {
+              if (undoTriggered) return;
+              undoTriggered = true;
+              toast.dismiss(shownId);
+              void settled.then((result) => {
+                if (!result || result.changed === false) return;
+                void handleUndoMarkAsPlaying(result.request._id);
+              });
+            },
+          },
         });
-      } catch (error) {
-        toast.error("Couldn't mark the track as played", {
-          id: toastId,
-          description: getApiErrorMessage(error, 'The track status was not changed. Please try again.'),
-        });
+      };
+
+      if (!isReplay && target) {
+        showUndoToast(target.track.title, target.track.artist, toastId);
+        return;
       }
-    });
 
-  const handleDeleteRequest = (requestId: string) =>
-    runRowAction(requestId, async () => {
-      const request = requestsQuery.data?.requests.find((item) => item._id === requestId);
-      const wasPlayed = request?.status === 'played';
+      void settled.then((result) => {
+        if (!result || result.changed === false) return;
+        showUndoToast(result.request.track.title, result.request.track.artist);
+      });
+    },
+    [demo, handleUndoMarkAsPlaying, markAsPlaying, runRowAction]
+  );
 
-      try {
-        await removeRequestMutation.mutateAsync({ requestId });
-      } catch (error) {
-        toast.error("Couldn't remove the request", {
-          id: `deleted-${requestId}`,
-          description: getApiErrorMessage(
-            error,
-            wasPlayed
-              ? 'The track is still in the played history. Please try again.'
-              : 'The request is still in the queue. Please try again.'
-          ),
-        });
-      }
-    });
+  const handleMarkAsPlayed = useCallback(
+    (requestId: string) =>
+      runRowAction(requestId, async () => {
+        const track = requestsRef.current?.find((item) => item._id === requestId)?.track;
+        const toastId = `played-${requestId}`;
 
-  const handleToggleFlag = (request: SongRequest) =>
-    runRowAction(request._id, async () => {
-      try {
-        await updateBoothMetaMutation.mutateAsync({
-          requestId: request._id,
-          boothFlagged: !request.boothFlagged,
-        });
-      } catch (error) {
-        toast.error("Couldn't update priority flag", {
-          description: getApiErrorMessage(error, 'Please try again.'),
-        });
-      }
-    });
+        try {
+          await markAsPlayed({ requestId });
+          toast.success('Track marked as played', {
+            id: toastId,
+            description: track
+              ? `${track.title} by ${track.artist} is now in the room's tracklist.`
+              : "The track is now in the room's tracklist.",
+          });
+        } catch (error) {
+          toast.error("Couldn't mark the track as played", {
+            id: toastId,
+            description: getApiErrorMessage(error, 'The track status was not changed. Please try again.'),
+          });
+        }
+      }),
+    [runRowAction, markAsPlayed]
+  );
 
-  const handleOpenNoteDialog = (request: SongRequest) => {
+  const handleDeleteRequest = useCallback(
+    (requestId: string) =>
+      runRowAction(requestId, async () => {
+        const request = requestsRef.current?.find((item) => item._id === requestId);
+        const wasPlayed = request?.status === 'played';
+
+        try {
+          await removeRequest({ requestId });
+        } catch (error) {
+          toast.error("Couldn't remove the request", {
+            id: `deleted-${requestId}`,
+            description: getApiErrorMessage(
+              error,
+              wasPlayed
+                ? 'The track is still in the played history. Please try again.'
+                : 'The request is still in the queue. Please try again.'
+            ),
+          });
+        }
+      }),
+    [runRowAction, removeRequest]
+  );
+
+  const handleToggleFlag = useCallback(
+    (request: SongRequest) =>
+      runRowAction(request._id, async () => {
+        try {
+          await updateBoothMeta({
+            requestId: request._id,
+            boothFlagged: !request.boothFlagged,
+          });
+        } catch (error) {
+          toast.error("Couldn't update priority flag", {
+            description: getApiErrorMessage(error, 'Please try again.'),
+          });
+        }
+      }),
+    [runRowAction, updateBoothMeta]
+  );
+
+  const handleOpenNoteDialog = useCallback((request: SongRequest) => {
     setNoteTarget(request);
     setNoteDraft(request.boothNote ?? '');
-  };
+  }, []);
 
   const handleSaveNote = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -537,12 +566,15 @@ const RequestListAdmin: React.FC = () => {
   );
 
   const effectiveFlaggedOnly = activeTab === 'queue' && flaggedOnly && flaggedActiveCount > 0;
-  const visibleRequests =
-    activeTab === 'queue'
-      ? effectiveFlaggedOnly
-        ? activeRequests.filter((item) => item.boothFlagged)
-        : activeRequests
-      : playedRequests;
+  const visibleRequests = useMemo(
+    () =>
+      activeTab === 'queue'
+        ? effectiveFlaggedOnly
+          ? activeRequests.filter((item) => item.boothFlagged)
+          : activeRequests
+        : playedRequests,
+    [activeRequests, activeTab, effectiveFlaggedOnly, playedRequests]
+  );
 
   const firstPendingId = useMemo(
     () => activeRequests.find((item) => item.status === 'pending')?._id,

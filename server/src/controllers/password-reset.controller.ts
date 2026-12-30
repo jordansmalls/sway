@@ -50,6 +50,13 @@ export async function completePasswordReset(req: Request, res: Response) {
             .status(400)
             .json({ success: false, message: "Password must be at least 8 characters." });
     }
+    if (Buffer.byteLength(newPassword, "utf8") > 72) {
+        return res.status(400).json({
+            success: false,
+            error: "Password must be at most 72 bytes.",
+            message: "Password must be at most 72 bytes.",
+        });
+    }
     let result;
     try {
         result = await resetPassword(token, newPassword);

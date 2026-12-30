@@ -24,9 +24,9 @@ import { fetchAnalyticsSummaryForUser } from "./analytics.controller";
 
 export const updateProfile = async (req: ExpressRequest, res: Response) => {
     try {
-        const user = await User.findById(req.user!._id).select("+password");
+        let user = req.user;
 
-        if (!user) {
+        if (!user || !user._id) {
             return res.status(404).json({
                 success: false,
                 error: "Resource not found",
@@ -34,7 +34,26 @@ export const updateProfile = async (req: ExpressRequest, res: Response) => {
             });
         }
 
-        const { username, email, currentPassword, accountRole } = req.body;
+        const { username: rawUsername, email: rawEmail, currentPassword, accountRole } = req.body ?? {};
+
+        if (rawUsername !== undefined && rawUsername !== null && typeof rawUsername !== "string") {
+            return res.status(400).json({
+                success: false,
+                error: "Invalid Credentials: invalid username",
+                message: "Username can only contain letters, numbers, and underscores.",
+            });
+        }
+
+        if (rawEmail !== undefined && rawEmail !== null && typeof rawEmail !== "string") {
+            return res.status(400).json({
+                success: false,
+                error: "Invalid Credentials: invalid email",
+                message: "Please enter a valid email.",
+            });
+        }
+
+        const username = typeof rawUsername === "string" ? rawUsername : undefined;
+        const email = typeof rawEmail === "string" ? rawEmail : undefined;
 
         // Check if at least one field is provided
         if (!username && !email && accountRole === undefined) {
@@ -89,11 +108,13 @@ export const updateProfile = async (req: ExpressRequest, res: Response) => {
         // Trim whitespace from inputs
         const trimmedUsername = username?.trim();
         const trimmedEmail = email?.trim();
+        const nextUsername = trimmedUsername && trimmedUsername !== user.username ? trimmedUsername : undefined;
+        const nextEmail = trimmedEmail && trimmedEmail.toLowerCase() !== user.email ? trimmedEmail.toLowerCase() : undefined;
 
         // Check for conflicts and update fields
-        if (trimmedUsername && trimmedUsername !== user.username) {
+        if (nextUsername) {
             const usernameExists = await User.findOne({
-                username: trimmedUsername,
+                username: nextUsername,
                 _id: { $ne: user._id },
             });
 
@@ -104,11 +125,9 @@ export const updateProfile = async (req: ExpressRequest, res: Response) => {
                     message: "Username is already taken.",
                 });
             }
-
-            user.username = trimmedUsername;
         }
 
-        if (trimmedEmail && trimmedEmail.toLowerCase() !== user.email) {
+        if (nextEmail) {
             // The email receives password resets, so a stolen session alone must not be able to change it.
             if (typeof currentPassword !== "string" || !currentPassword) {
                 return res.status(400).json({
@@ -118,7 +137,17 @@ export const updateProfile = async (req: ExpressRequest, res: Response) => {
                 });
             }
 
-            if (!(await user.comparePassword(currentPassword))) {
+            // Only load the password hash when verification is actually required.
+            const userWithPassword = await User.findById(user._id).select("+password");
+            if (!userWithPassword) {
+                return res.status(404).json({
+                    success: false,
+                    error: "Resource not found",
+                    message: "User not found.",
+                });
+            }
+
+            if (!(await userWithPassword.comparePassword(currentPassword))) {
                 return res.status(400).json({
                     success: false,
                     error: "Invalid Credentials: invalid password",
@@ -127,7 +156,7 @@ export const updateProfile = async (req: ExpressRequest, res: Response) => {
             }
 
             const emailExists = await User.findOne({
-                email: trimmedEmail.toLowerCase(),
+                email: nextEmail,
                 _id: { $ne: user._id },
             });
 
@@ -139,8 +168,11 @@ export const updateProfile = async (req: ExpressRequest, res: Response) => {
                 });
             }
 
-            user.email = trimmedEmail.toLowerCase();
+            user = userWithPassword;
         }
+
+        if (nextUsername) user.username = nextUsername;
+        if (nextEmail) user.email = nextEmail;
 
         if (accountRole === "dj" || accountRole === "moderator") {
             user.accountRole = accountRole;
@@ -191,7 +223,7 @@ export const updateProfile = async (req: ExpressRequest, res: Response) => {
  */
 export const updatePassword = async (req: ExpressRequest, res: Response) => {
     try {
-        const { currentPassword, newPassword } = req.body;
+        const { currentPassword, newPassword } = req.body ?? {};
 
         if (
             typeof currentPassword !== "string" ||
@@ -211,6 +243,14 @@ export const updatePassword = async (req: ExpressRequest, res: Response) => {
                 success: false,
                 error: "Invalid Credentials: invalid new password length",
                 message: "New password must be at least 8 characters.",
+            });
+        }
+
+        if (Buffer.byteLength(newPassword, "utf8") > 72) {
+            return res.status(400).json({
+                success: false,
+                error: "Password must be at most 72 bytes.",
+                message: "Password must be at most 72 bytes.",
             });
         }
 
@@ -321,8 +361,8 @@ export const toggleFeatureFlag = async (req: ExpressRequest, res: Response) => {
     }
 
     try {
-        const user = await User.findById(req.user!._id);
-        if (!user) {
+        const user = req.user;
+        if (!user || !user._id) {
             return res.status(404).json({
                 success: false,
                 error: "Resource not found",
@@ -373,9 +413,9 @@ export const toggleFeatureFlag = async (req: ExpressRequest, res: Response) => {
  */
 export const deleteAccount = async (req: ExpressRequest, res: Response) => {
     try {
-        const user = await User.findById(req.user!._id);
+        const user = req.user;
 
-        if (!user) {
+        if (!user || !user._id) {
             return res.status(404).json({
                 success: false,
                 error: "Resource not found",

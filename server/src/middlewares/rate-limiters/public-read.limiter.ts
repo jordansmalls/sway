@@ -13,6 +13,7 @@ export const publicReadLimiter = rateLimit({
     limit: PUBLIC_READ_LIMIT,
     message: {
         success: false,
+        code: "RATE_LIMITED",
         error: "Too Many Requests",
         message: "Too many requests, please try again in a few minutes.",
     },

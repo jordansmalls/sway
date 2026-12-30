@@ -14,10 +14,10 @@ import { serializeFeatureFlags } from "../middlewares/feature-flag.middleware";
  */
 
 export const createUserAccount = async (req: Request, res: Response) => {
-    const { email, password, accountRole } = req.body;
+    const { email, password, accountRole } = req.body ?? {};
 
     try {
-        if (!email || !password) {
+        if (typeof email !== "string" || typeof password !== "string" || !email || !password) {
             return res.status(400).json({
                 success: false,
                 error: "Invalid Credentials: missing email and/or password",
@@ -58,6 +58,14 @@ export const createUserAccount = async (req: Request, res: Response) => {
                 success: false,
                 error: "Invalid Credentials: invalid password",
                 message: "Passwords must be at least 8 characters long!",
+            });
+        }
+
+        if (Buffer.byteLength(password, "utf8") > 72) {
+            return res.status(400).json({
+                success: false,
+                error: "Password must be at most 72 bytes.",
+                message: "Password must be at most 72 bytes.",
             });
         }
 
@@ -111,6 +119,7 @@ export const createUserAccount = async (req: Request, res: Response) => {
         if (isDuplicateKeyError(err)) {
             const field = Object.keys(err.keyValue)[0];
             return res.status(400).json({
+                success: false,
                 message: `${field === "email" ? "Email" : "Username"} already exists`,
             });
         }
@@ -130,26 +139,16 @@ export const createUserAccount = async (req: Request, res: Response) => {
  */
 
 export const createUsername = async (req: Request, res: Response) => {
-    const { username } = req.body;
+    const { username } = req.body ?? {};
 
     try {
-        const userId = req.user!._id;
+        const user = req.user;
 
-        if (!userId) {
+        if (!user || !user._id) {
             return res.status(401).json({
                 success: false,
                 error: "Invalid Credentials: ID missing",
                 message: "You must be logged in.",
-            });
-        }
-
-        const user = await User.findById(userId);
-
-        if (!user) {
-            return res.status(404).json({
-                success: false,
-                error: "Resource Not Found",
-                message: "User not found.",
             });
         }
 
@@ -159,6 +158,14 @@ export const createUsername = async (req: Request, res: Response) => {
                 success: false,
                 error: "Invalid Credentials: user has username",
                 message: "You have already created a username.",
+            });
+        }
+
+        if (typeof username !== "string") {
+            return res.status(400).json({
+                success: false,
+                error: "Invalid Credentials: invalid username",
+                message: "Usernames must be between 3 and 20 characters long.",
             });
         }
 
@@ -195,7 +202,7 @@ export const createUsername = async (req: Request, res: Response) => {
         user.hasUsername = true;
 
         const updatedUser = await user.save();
-        trackEvent("username_created", undefined, { userId: String(userId) });
+        trackEvent("username_created", undefined, { userId: String(user._id) });
 
         return res.status(201).json({
             success: true,
@@ -321,10 +328,10 @@ export const checkEmailAvailability = async (req: Request, res: Response) => {
  * @access  PUBLIC
  */
 export const loginUserAccount = async (req: Request, res: Response) => {
-    const { identifier, password } = req.body;
+    const { identifier, password } = req.body ?? {};
 
     try {
-        if (!identifier || !password) {
+        if (typeof identifier !== "string" || typeof password !== "string" || !identifier || !password) {
             return res.status(400).json({
                 success: false,
                 error: "Invalid Credentials: missing identifier or password",

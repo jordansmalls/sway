@@ -93,7 +93,8 @@ const trackConnectionSchema = new Schema(
 
 trackConnectionSchema.index({ userId: 1, pairKey: 1 }, { unique: true });
 trackConnectionSchema.index({ pairKey: 1 });
-trackConnectionSchema.index({ userId: 1, weight: -1, sharedCrateCount: -1 });
+trackConnectionSchema.index({ userId: 1, sharedCrateCount: -1, weight: -1 });
+trackConnectionSchema.index({ userId: 1, sharedCrateIds: 1 });
 
 const TrackConnection = mongoose.model("TrackConnection", trackConnectionSchema);
 export default TrackConnection;

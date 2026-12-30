@@ -147,7 +147,7 @@ describe.each(kinds)("%s exports", (kind) => {
 
     it.each(formats)("rejects guests with 401 for %s", async (format) => {
         const response = await request(app).get(exportPath(kind, format)).expect(401);
-        expect(response.body).toEqual({ message: "Not authorized, no token" });
+        expect(response.body).toEqual({ success: false, message: "Not authorized, no token" });
     });
 
     it.each(formats)("rejects another DJ with 403 for %s, including active rooms", async (format) => {

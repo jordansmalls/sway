@@ -1,6 +1,5 @@
 import mongoose from "mongoose";
 import type { Request, Response } from "express";
-import User from "../models/user.model.js";
 import config from "../config/config.js";
 import formatUptime from "../utils/formatters/format.uptime.js";
 
@@ -63,9 +62,7 @@ export const fetchServerHealth = async (req: Request, res: Response) => {
     }
 
     try {
-        const user = await User.findById(req.user._id);
-
-        if (!user || !user.admin) {
+        if (!req.user.admin) {
             return res.status(403).json({
                 success: false,
                 error: "Forbidden - Not authorized",

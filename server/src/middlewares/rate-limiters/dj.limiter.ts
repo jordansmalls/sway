@@ -17,6 +17,7 @@ export const djLimiter = rateLimit({
     keyGenerator: (req: AuthenticatedRequest) => (req.user?._id ? `user:${req.user._id}` : ipKeyGenerator(req.ip ?? "")),
     message: {
         success: false,
+        code: "RATE_LIMITED",
         error: "Too Many Requests",
         message: "Too many requests, please slow down and try again in a few minutes.",
     },

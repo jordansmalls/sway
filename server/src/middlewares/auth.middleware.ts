@@ -55,12 +55,12 @@ const resolveSession = async (token: string) => {
 const protect = async (req: Request, res: Response, next: NextFunction) => {
     const token = req.cookies?.jwt;
     if (!token) {
-        return res.status(401).json({ message: "Not authorized, no token" });
+        return res.status(401).json({ success: false, message: "Not authorized, no token" });
     }
 
     const session = await resolveSession(token);
     if (!session.user) {
-        return res.status(401).json({ message: session.failure });
+        return res.status(401).json({ success: false, message: session.failure });
     }
 
     req.user = session.user;

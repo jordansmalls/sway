@@ -11,6 +11,7 @@ export const SPOTIFY_IP_LIMIT = 1200;
 
 const message = {
     success: false,
+    code: "RATE_LIMITED",
     error: "Too Many Requests",
     message: "Too many searches, please wait a moment and try again.",
 };

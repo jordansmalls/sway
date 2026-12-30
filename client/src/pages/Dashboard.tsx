@@ -15,8 +15,8 @@ import {
   ChartSpline,
   CheckCheck,
   CheckCircle2,
+  ChevronDown,
   ListOrdered,
-  MoreVertical,
   Plus,
   Search,
   TrendingUp,
@@ -184,7 +184,7 @@ function TopSongCard({ song }: { song: AnalyticsSong }) {
       )}
     >
       {song.albumArtUrl ? (
-        <img className="size-12 shrink-0 rounded-lg object-cover" alt={`${song.title} album art`} src={song.albumArtUrl} />
+        <img className="size-12 shrink-0 rounded-lg object-cover" alt={`${song.title} album art`} src={song.albumArtUrl} loading="lazy" decoding="async" />
       ) : (
         <div className="grid size-12 shrink-0 place-items-center rounded-lg bg-muted text-sm font-semibold text-muted-foreground">
           {song.title.slice(0, 1).toUpperCase()}
@@ -415,6 +415,8 @@ function ActiveRoomCard() {
                         <img
                           src={request.track.albumArtUrl}
                           alt=""
+                          loading="lazy"
+                          decoding="async"
                           className="size-8 shrink-0 rounded object-cover"
                         />
                       ) : (
@@ -551,7 +553,7 @@ function MostRequestedSongsTable({
                 <td className="px-4 py-3 text-muted-foreground">{index + 1}</td>
                 <td className="py-2.5">
                   <div className="flex min-w-52 items-center gap-3">
-                    {song.albumArtUrl ? <img src={song.albumArtUrl} alt="" className="size-9 rounded-md object-cover" /> : <div className="flex size-9 items-center justify-center rounded-md bg-muted text-xs font-medium text-muted-foreground">{song.title.slice(0, 1).toUpperCase()}</div>}
+                    {song.albumArtUrl ? <img src={song.albumArtUrl} alt="" loading="lazy" decoding="async" className="size-9 rounded-md object-cover" /> : <div className="flex size-9 items-center justify-center rounded-md bg-muted text-xs font-medium text-muted-foreground">{song.title.slice(0, 1).toUpperCase()}</div>}
                     {song.spotifyLink ? <a href={song.spotifyLink} target="_blank" rel="noreferrer" className="truncate font-medium hover:underline">{song.title}</a> : <span className="truncate font-medium">{song.title}</span>}
                   </div>
                 </td>
@@ -619,39 +621,37 @@ function DashboardOverview() {
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <span className="text-sm font-medium">Request activity</span>
-                <span className="rounded border border-rose-200 bg-rose-50 px-1.5 py-0.5 text-xs text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300">
-                  {activeRangeLabel}
-                </span>
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="h-7 gap-1 rounded-md border-rose-200 bg-rose-50 px-2 text-xs text-rose-700 hover:bg-rose-100 hover:text-rose-800 aria-expanded:bg-rose-100 aria-expanded:text-rose-800 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300 dark:hover:bg-rose-950/70 dark:hover:text-rose-200 dark:aria-expanded:bg-rose-950/70 dark:aria-expanded:text-rose-200"
+                      aria-label={`Request activity range: ${activeRangeLabel}`}
+                    >
+                      {activeRangeLabel}
+                      <ChevronDown className="size-3.5" aria-hidden="true" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="start" className="w-40">
+                    <DropdownMenuRadioGroup
+                      value={activityRange}
+                      onValueChange={(value) =>
+                        setActivityRange(value as RequestActivityRange)
+                      }
+                    >
+                      {REQUEST_ACTIVITY_RANGES.map((option) => (
+                        <DropdownMenuRadioItem
+                          key={option.value}
+                          value={option.value}
+                        >
+                          {option.label}
+                        </DropdownMenuRadioItem>
+                      ))}
+                    </DropdownMenuRadioGroup>
+                  </DropdownMenuContent>
+                </DropdownMenu>
               </div>
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    className="size-7"
-                    aria-label="Select request activity range"
-                  >
-                    <MoreVertical className="size-4" />
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="w-40">
-                  <DropdownMenuRadioGroup
-                    value={activityRange}
-                    onValueChange={(value) =>
-                      setActivityRange(value as RequestActivityRange)
-                    }
-                  >
-                    {REQUEST_ACTIVITY_RANGES.map((option) => (
-                      <DropdownMenuRadioItem
-                        key={option.value}
-                        value={option.value}
-                      >
-                        {option.label}
-                      </DropdownMenuRadioItem>
-                    ))}
-                  </DropdownMenuRadioGroup>
-                </DropdownMenuContent>
-              </DropdownMenu>
             </div>
             {requestActivityQuery.isLoading ? (
               <Skeleton className="h-[230px] w-full" />

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import {
@@ -33,15 +33,31 @@ export function ShareDialog({
 }: ShareDialogProps) {
   const demo = useDemoSession();
   const [copied, setCopied] = useState(false);
+  const copiedTimeoutRef = useRef<number | null>(null);
   const origin = typeof window !== 'undefined' ? window.location.origin : 'https://app.sway.onl';
   const shareLink = `${origin}/room/${roomCode}`;
+
+  useEffect(() => {
+    return () => {
+      if (copiedTimeoutRef.current !== null) {
+        window.clearTimeout(copiedTimeoutRef.current);
+        copiedTimeoutRef.current = null;
+      }
+    };
+  }, []);
 
   const handleCopy = async () => {
     try {
       await navigator.clipboard.writeText(shareLink);
+      if (copiedTimeoutRef.current !== null) {
+        window.clearTimeout(copiedTimeoutRef.current);
+      }
       setCopied(true);
       toast.success('Link copied to clipboard');
-      window.setTimeout(() => setCopied(false), 2000);
+      copiedTimeoutRef.current = window.setTimeout(() => {
+        setCopied(false);
+        copiedTimeoutRef.current = null;
+      }, 2000);
     } catch {
       toast.error('Unable to copy link. Copy it manually instead.');
     }

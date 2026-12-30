@@ -22,7 +22,7 @@ export function TracklistDetailDialog({ tracklist, open, onOpenChange }: { track
         {current ? (
           <>
             <div className="relative h-36 overflow-hidden bg-gradient-to-br from-violet-500/20 via-indigo-500/10 to-amber-400/15 sm:h-48">
-              {coverArtUrl ? <img src={coverArtUrl} alt="" className="h-full w-full object-cover" /> : <div className="flex h-full items-center justify-center"><Music2 className="size-12 text-primary/50" /></div>}
+              {coverArtUrl ? <img src={coverArtUrl} alt="" loading="lazy" decoding="async" className="h-full w-full object-cover" /> : <div className="flex h-full items-center justify-center"><Music2 className="size-12 text-primary/50" /></div>}
             </div>
             <div className="px-5 pb-6 sm:px-8">
               <DialogHeader>

@@ -40,6 +40,8 @@ export function RoomTracklistCard({ roomTracklist, onOpen }: Props) {
           <img
             src={coverArtUrl}
             alt=""
+            loading="lazy"
+            decoding="async"
             className="h-full w-full object-cover transition duration-300 group-hover:scale-[1.03]"
           />
         ) : (

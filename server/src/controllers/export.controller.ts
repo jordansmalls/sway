@@ -41,7 +41,7 @@ export const exportTracklistJson = async (req: ExpressRequest, res: Response) =>
             });
         }
 
-        const room = await Room.findById(roomId);
+        const room = await Room.findById(roomId).select("roomCreator active").lean();
 
         if (!room) {
             return res.status(404).json({
@@ -70,7 +70,7 @@ export const exportTracklistJson = async (req: ExpressRequest, res: Response) =>
             });
         }
 
-        const playedSongs = await Request.find({ roomId, status: "played" }).populate("track");
+        const playedSongs = await Request.find({ roomId, status: "played" });
 
         const tracklist = playedSongs.map((request) => ({
             title: request.track.title,
@@ -120,7 +120,7 @@ export const exportTracklistCsv = async (req: ExpressRequest, res: Response) => 
             });
         }
 
-        const room = await Room.findById(roomId);
+        const room = await Room.findById(roomId).select("roomCreator active roomCode").lean();
 
         if (!room) {
             return res.status(404).json({
@@ -148,7 +148,7 @@ export const exportTracklistCsv = async (req: ExpressRequest, res: Response) => 
             });
         }
 
-        const playedSongs = await Request.find({ roomId, status: "played" }).populate("track");
+        const playedSongs = await Request.find({ roomId, status: "played" });
 
         if (!playedSongs.length) {
             return res.status(404).json({
@@ -224,7 +224,7 @@ export const exportTracklistTxt = async (req: ExpressRequest, res: Response) => 
             });
         }
 
-        const room = await Room.findById(roomId);
+        const room = await Room.findById(roomId).select("roomCreator active roomCode").lean();
 
         if (!room) {
             return res.status(404).json({
@@ -252,7 +252,7 @@ export const exportTracklistTxt = async (req: ExpressRequest, res: Response) => 
             });
         }
 
-        const playedSongs = await Request.find({ roomId, status: "played" }).populate("track");
+        const playedSongs = await Request.find({ roomId, status: "played" });
 
         if (!playedSongs.length) {
             return res.status(404).json({
@@ -304,7 +304,8 @@ export const exportTracklistTxt = async (req: ExpressRequest, res: Response) => 
  */
 
 export const exportRoomRequestsJson = async (req: ExpressRequest, res: Response) => {
-    const { roomCode } = req.params;
+    const { roomCode: rawRoomCode } = req.params;
+    const roomCode = typeof rawRoomCode === "string" ? rawRoomCode.trim().toUpperCase() : "";
 
     if (!roomCode) {
         return res.status(400).json({
@@ -315,7 +316,7 @@ export const exportRoomRequestsJson = async (req: ExpressRequest, res: Response)
     }
 
     try {
-        const room = await Room.findOne({ roomCode });
+        const room = await Room.findOne({ roomCode }).select("roomCreator active").lean();
 
         // check if room exists
         if (!room) {
@@ -388,7 +389,8 @@ export const exportRoomRequestsJson = async (req: ExpressRequest, res: Response)
  */
 
 export const exportRoomRequestsCsv = async (req: ExpressRequest, res: Response) => {
-    const { roomCode } = req.params;
+    const { roomCode: rawRoomCode } = req.params;
+    const roomCode = typeof rawRoomCode === "string" ? rawRoomCode.trim().toUpperCase() : "";
 
     if (!roomCode) {
         return res.status(400).json({
@@ -399,7 +401,7 @@ export const exportRoomRequestsCsv = async (req: ExpressRequest, res: Response) 
     }
 
     try {
-        const room = await Room.findOne({ roomCode });
+        const room = await Room.findOne({ roomCode }).select("roomCreator active").lean();
 
         if (!room) {
             return res.status(404).json({
@@ -425,9 +427,7 @@ export const exportRoomRequestsCsv = async (req: ExpressRequest, res: Response) 
             });
         }
 
-        // TODO: test with and without populate
-        // const requests = await Request.find({ roomId: room._id });
-        const requests = await Request.find({ roomId: room._id }).populate("track");
+        const requests = await Request.find({ roomId: room._id });
 
         if (!requests.length) {
             return res.status(404).json({
@@ -492,7 +492,8 @@ export const exportRoomRequestsCsv = async (req: ExpressRequest, res: Response) 
  */
 
 export const exportRoomRequestsTxt = async (req: ExpressRequest, res: Response) => {
-    const { roomCode } = req.params;
+    const { roomCode: rawRoomCode } = req.params;
+    const roomCode = typeof rawRoomCode === "string" ? rawRoomCode.trim().toUpperCase() : "";
 
     if (!roomCode) {
         return res.status(400).json({
@@ -503,7 +504,7 @@ export const exportRoomRequestsTxt = async (req: ExpressRequest, res: Response) 
     }
 
     try {
-        const room = await Room.findOne({ roomCode });
+        const room = await Room.findOne({ roomCode }).select("roomCreator active").lean();
 
         if (!room) {
             return res.status(404).json({
@@ -529,9 +530,7 @@ export const exportRoomRequestsTxt = async (req: ExpressRequest, res: Response) 
             });
         }
 
-        // TODO: test
-        // const requests = await Request.find({ roomId: room._id })
-        const requests = await Request.find({ roomId: room._id }).populate("track");
+        const requests = await Request.find({ roomId: room._id });
 
         if (!requests.length) {
             return res.status(404).json({

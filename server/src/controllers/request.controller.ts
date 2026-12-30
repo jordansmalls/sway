@@ -63,14 +63,22 @@ export const emitRoomUpdated = (
  * @access  PUBLIC
  */
 export const createRequest = async (req: ExpressRequest, res: Response, next: NextFunction) => {
-    const { track, roomId, requestedBy } = req.body;
+    const { track, roomId, requestedBy } = req.body ?? {};
 
     // Validate required fields
-    if (!track || !roomId) {
+    if (!track || typeof roomId !== "string" || !roomId) {
         return res.status(400).json({
             success: false,
             error: "Invalid Credentials: missing fields",
             message: "Please provide all required fields.",
+        });
+    }
+
+    if (requestedBy !== undefined && requestedBy !== null && typeof requestedBy !== "string") {
+        return res.status(400).json({
+            success: false,
+            error: "Invalid Credentials: invalid requestedBy",
+            message: "Requested by must be text.",
         });
     }
 
@@ -97,6 +105,7 @@ export const createRequest = async (req: ExpressRequest, res: Response, next: Ne
 
     const roomEndedResponse = () => res.status(409).json({
         success: false,
+        code: "ROOM_ENDED",
         error: "Conflict - room has ended",
         message: "This room has ended and is no longer accepting requests.",
     });
@@ -118,7 +127,7 @@ export const createRequest = async (req: ExpressRequest, res: Response, next: Ne
         const rejectExplicit = (explicit: boolean | undefined) => {
             if (!blocksExplicit || explicit === false) return undefined;
             return explicit
-                ? res.status(422).json({ success: false, error: "Unprocessable Entity: explicit track", message: "This room isn't accepting explicit songs." })
+                ? res.status(422).json({ success: false, code: "EXPLICIT_BLOCKED", error: "Unprocessable Entity: explicit track", message: "This room isn't accepting explicit songs." })
                 : res.status(503).json({ success: false, error: "Service Unavailable", message: "We couldn't check this song right now, please try again shortly." });
         };
         const existing = await Request.findOne(filter).select("track");
@@ -231,7 +240,8 @@ export const createRequest = async (req: ExpressRequest, res: Response, next: Ne
  */
 export const upvoteRequest = async (req: ExpressRequest, res: Response, next: NextFunction) => {
     try {
-        const result = await castVote(req.body.requestId, req.cookies.sway_guest);
+        const { requestId } = req.body ?? {};
+        const result = await castVote(requestId, req.cookies.sway_guest);
         // The route only carries a request ID; expose the room to the request log.
         res.locals.roomId = String(result.request.roomId);
         if (!result.alreadyVoted) {

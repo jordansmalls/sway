@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { lazy, Suspense, useState } from "react"
 import {
   ChevronLeft,
   ChevronRight,
@@ -33,7 +33,6 @@ import {
   type LibraryCrateSummary,
   type LibraryImportSource,
 } from "@/api/library"
-import { LibraryImportDialog } from "@/components/library/library-import-dialog"
 import { LibraryTrendsSection } from "@/components/library/library-trends-section"
 import type { DjPlatform } from "@/lib/dj-library-parser"
 import {
@@ -75,6 +74,12 @@ import {
 } from "@/components/ui/table"
 import { useDebouncedValue } from "@/hooks/use-debounced-value"
 import { cn } from "@/lib/utils"
+
+const LibraryImportDialog = lazy(() =>
+  import("@/components/library/library-import-dialog").then((m) => ({
+    default: m.LibraryImportDialog,
+  }))
+)
 
 const CRATE_SOURCE_LABELS: Record<CrateSource, string> = {
   serato_crate: "Serato Crate",
@@ -310,6 +315,7 @@ function CrateCard({
 
 export default function Library() {
   const [importDialogOpen, setImportDialogOpen] = useState(false)
+  const [hasOpenedImport, setHasOpenedImport] = useState(false)
   const [importPlatform, setImportPlatform] = useState<DjPlatform>("serato")
   const [clearDialogOpen, setClearDialogOpen] = useState(false)
   const [crateSearch, setCrateSearch] = useState("")
@@ -323,6 +329,7 @@ export default function Library() {
 
   const openImportDialog = (platform?: DjPlatform) => {
     if (platform) setImportPlatform(platform)
+    setHasOpenedImport(true)
     setImportDialogOpen(true)
   }
 
@@ -994,11 +1001,18 @@ export default function Library() {
         </AlertDialogContent>
       </AlertDialog>
 
-      <LibraryImportDialog
-        open={importDialogOpen}
-        onOpenChange={setImportDialogOpen}
-        initialPlatform={importPlatform}
-      />
+      {(hasOpenedImport || importDialogOpen) && (
+        <Suspense fallback={null}>
+          <LibraryImportDialog
+            open={importDialogOpen}
+            onOpenChange={(open) => {
+              if (open) setHasOpenedImport(true)
+              setImportDialogOpen(open)
+            }}
+            initialPlatform={importPlatform}
+          />
+        </Suspense>
+      )}
     </>
   )
 }

@@ -23,6 +23,8 @@ const roomSchema = Schema.create(
             trim: true,
             index: 1,
         },
+        // Not `select: false`: room-qr tests read it from `findById` and
+        // `Room.generateRoomQr`; sensitive/inactive room endpoints exclude it explicitly.
         roomQr: {
             type: String,
             required: false,
@@ -31,7 +33,6 @@ const roomSchema = Schema.create(
             type: Schema.Types.ObjectId,
             required: true,
             ref: "User",
-            index: 1,
         },
         active: {
             type: Boolean,
@@ -86,6 +87,7 @@ roomSchema.index({ roomCreator: 1, active: 1 }, {
     unique: true,
     partialFilterExpression: { active: true },
 });
+roomSchema.index({ roomCreator: 1, active: -1, createdAt: -1 });
 
 const Room = mongoose.model("Room", roomSchema);
 export default Room;
