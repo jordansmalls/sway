@@ -63,18 +63,14 @@ export function useRecommendedTrackQueue({ roomId, requestedBy, active }: Recomm
           albumImage: track.albumArtUrl,
         }),
       });
-      toast.success(queuedByAnotherGuest ? 'Already in queue' : 'Added to queue', {
-        flaggedTitle: queuedByAnotherGuest ? 'Already in the Queue.' : 'Added to Queue!',
-        description: `${track.title} by ${track.artist}`,
-        flaggedDescription: queuedByAnotherGuest
+      toast.success(queuedByAnotherGuest ? 'Already in the Queue.' : 'Added to Queue!', {
+        description: queuedByAnotherGuest
           ? `${track.title} is already waiting to be played.`
           : `${track.title} by ${track.artist} is now in the queue.`,
       });
     } catch (error) {
-      toast.error("Couldn't add track", {
-        flaggedTitle: "Oops. Couldn't add track.",
+      toast.error("Oops. Couldn't add track.", {
         description: getApiErrorMessage(error, 'Please try again in a moment.'),
-        flaggedDescription: getApiErrorMessage(error, 'Please try again in a moment.'),
       });
     } finally {
       inFlight.current.delete(track.spotifyTrackId);

@@ -53,21 +53,16 @@ export function ShareDialog({
         window.clearTimeout(copiedTimeoutRef.current);
       }
       setCopied(true);
-      toast.success('Link copied to clipboard', {
-        flaggedTitle: 'Copied to Clipboard.',
-        description: 'Share the room link with guests so they can join and request tracks.',
-        flaggedDescription: 'Share the link with guests so they can join and request tracks.',
-        flagGatedDescription: true,
+      toast.success('Copied to Clipboard.', {
+        description: 'Share the link with guests so they can join and request tracks.',
       });
       copiedTimeoutRef.current = window.setTimeout(() => {
         setCopied(false);
         copiedTimeoutRef.current = null;
       }, 2000);
     } catch {
-      toast.error('Unable to copy link. Copy it manually instead.', {
-        flaggedTitle: "Oops. Couldn't copy link.",
-        flaggedDescription: 'Your browser blocked clipboard access. Please copy the room link manually instead.',
-        flagGatedDescription: true,
+      toast.error("Oops. Couldn't copy link.", {
+        description: 'Your browser blocked clipboard access. Please copy the room link manually instead.',
       });
     }
   };

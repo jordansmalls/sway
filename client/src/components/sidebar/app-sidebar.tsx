@@ -170,18 +170,14 @@ export function AppSidebar({
       await deleteRoomMutation.mutateAsync({
         roomId: roomToDelete._id,
       })
-      toast.success("Room deleted", {
-        flaggedTitle: "Room Deleted.",
+      toast.success("Room Deleted.", {
         description: `${roomToDelete.roomName} has been permanently deleted.`,
-        flaggedDescription: `${roomToDelete.roomName} has been permanently deleted.`,
       })
       setRoomToDelete(null)
     } catch (error) {
       console.error("Error deleting room:", error)
-      toast.error("Failed to delete room", {
-        flaggedTitle: "Oops. Couldn't delete room.",
+      toast.error("Oops. Couldn't delete room.", {
         description: getApiErrorMessage(error, "Please try again."),
-        flaggedDescription: getApiErrorMessage(error, "Please try again."),
       })
     }
   }

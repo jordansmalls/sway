@@ -488,11 +488,6 @@ export const toggleFeatureFlag = async (req: ExpressRequest, res: Response) => {
             passcode: config.mods_flag_passcode,
         },
         {
-            key: "toastDescriptions" as const,
-            label: "Toast descriptions",
-            passcode: config.toasts_flag_passcode,
-        },
-        {
             key: "recapShareCard" as const,
             label: "Recap share card",
             passcode: config.recap_card_flag_passcode,

@@ -4,7 +4,6 @@ export type FeatureFlagName = keyof UserFeatureFlags
 
 const ENV_FLAG_KEYS: Record<FeatureFlagName, string> = {
   moderators: "VITE_FEATURE_MODERATORS",
-  toastDescriptions: "VITE_FEATURE_TOAST_DESCRIPTIONS",
   recapShareCard: "VITE_FEATURE_RECAP_SHARE_CARD",
 }
 
@@ -54,12 +53,6 @@ export function hasModeratorsFeature(
   user?: Pick<User, "featureFlags"> | null
 ): boolean {
   return Boolean(user?.featureFlags?.moderators)
-}
-
-export function hasToastDescriptionsFeature(
-  user?: Pick<User, "featureFlags"> | null
-): boolean {
-  return isFeatureEnabled("toastDescriptions", user)
 }
 
 export function hasRecapShareCardFeature(

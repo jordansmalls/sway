@@ -10,7 +10,6 @@ export type RoomViewerRole = "owner" | "moderator" | "pending_moderator" | null
 
 export type UserFeatureFlags = {
   moderators: boolean
-  toastDescriptions?: boolean
   recapShareCard?: boolean
 }
 

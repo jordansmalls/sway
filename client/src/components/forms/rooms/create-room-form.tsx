@@ -120,18 +120,14 @@ export function CreateRoomForm({
       },
       {
         onSuccess: (data) => {
-          toast.success("Success!", {
-            flaggedTitle: "Room Created!",
+          toast.success("Room Created!", {
             description: `The ${data.newRoom.roomName} room has been created and is now active.`,
-            flaggedDescription: `The ${data.newRoom.roomName} room has been created and is now active.`,
           })
           navigate(`/room/admin/${data.newRoom.roomCode}`);
         },
         onError: (error) => {
-          toast.error("Couldn't create room", {
-            flaggedTitle: "Oops. Couldn't create room.",
-            description: getApiErrorMessage(error, 'Failed to create room, please try again.'),
-            flaggedDescription: getApiErrorMessage(error, 'Please try again.'),
+          toast.error("Oops. Couldn't create room.", {
+            description: getApiErrorMessage(error, 'Please try again.'),
           });
         },
       }

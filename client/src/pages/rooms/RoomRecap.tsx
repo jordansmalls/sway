@@ -196,29 +196,18 @@ export default function RoomRecap() {
       )
 
       if (outcome === "shared") {
-        toast.success("Recap card shared", {
-          flaggedTitle: "You Shared Your Room!",
-          description: `Your 9:16 recap card for ${recap.roomName} was shared.`,
-          flaggedDescription:
+        toast.success("You Shared Your Room!", {
+          description:
             "We're glad you enjoyed your room and thanks for sharing Sway.",
-          flagGatedDescription: true,
         })
       } else if (outcome === "downloaded") {
-        toast.success("Recap card saved", {
-          flaggedTitle: "Recap Saved.",
-          description: `Downloaded your 9:16 recap card for ${recap.roomName}.`,
-          flaggedDescription: `You have successfully downloaded your recap card for ${recap.roomName}.`,
-          flagGatedDescription: true,
+        toast.success("Recap Saved.", {
+          description: `You have successfully downloaded your recap card for ${recap.roomName}.`,
         })
       }
     } catch (err) {
-      toast.error("Couldn't save recap card", {
-        flaggedTitle: "Oops! Couldn't save recap card.",
+      toast.error("Oops! Couldn't save recap card.", {
         description:
-          err instanceof Error
-            ? err.message
-            : "Something went wrong while generating your recap card.",
-        flaggedDescription:
           err instanceof Error
             ? err.message
             : "Something went wrong while generating your recap card, please try again.",

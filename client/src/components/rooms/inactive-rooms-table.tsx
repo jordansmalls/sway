@@ -75,16 +75,12 @@ const InactiveRoomsTable = () => {
       anchor.click();
       anchor.remove();
       window.URL.revokeObjectURL(url);
-      toast.success('Requests exported', {
-        flaggedTitle: 'Requests Exported!',
+      toast.success('Requests Exported!', {
         description: `${roomName}'s requests are ready.`,
-        flaggedDescription: `${roomName}'s requests are ready.`,
       });
     } catch (error) {
-      toast.error('Unable to export requests', {
-        flaggedTitle: "Oops. Couldn't export requests.",
+      toast.error("Oops. Couldn't export requests.", {
         description: getApiErrorMessage(error, 'Please try again.'),
-        flaggedDescription: getApiErrorMessage(error, 'Please try again.'),
       });
     } finally {
       setExportingId(null);

@@ -389,23 +389,16 @@ export default function Library() {
     const target = deleteTarget
     try {
       await deleteCrateMutation.mutateAsync(target._id)
-      toast.success("Crate deleted", {
-        flaggedTitle: "Crate Deleted.",
+      toast.success("Crate Deleted.", {
         description: `${target.name} was removed from your library.`,
-        flaggedDescription: `${target.name} was removed from your library.`,
       })
       if (selectedCrateId === target._id) {
         setSelectedCrateId(null)
       }
       setDeleteTarget(null)
     } catch (error) {
-      toast.error("Could not delete crate", {
-        flaggedTitle: "Oops. Something went wrong.",
+      toast.error("Oops. Something went wrong.", {
         description: getApiErrorMessage(
-          error,
-          "Something went wrong while deleting this crate."
-        ),
-        flaggedDescription: getApiErrorMessage(
           error,
           "We're having trouble deleting this crate, please try again soon."
         ),
@@ -416,23 +409,15 @@ export default function Library() {
   const handleClearLibrary = async () => {
     try {
       await clearLibraryMutation.mutateAsync()
-      toast.success("Library cleared", {
-        flaggedTitle: "Library Cleared.",
+      toast.success("Library Cleared.", {
         description:
-          "All imported crates, track metadata, and crate connections were removed.",
-        flaggedDescription:
           "All imported crates, track metadata, and crate connections were removed.",
       })
       setSelectedCrateId(null)
       setClearDialogOpen(false)
     } catch (error) {
-      toast.error("Could not clear library", {
-        flaggedTitle: "Oops. Couldn't clear library.",
+      toast.error("Oops. Couldn't clear library.", {
         description: getApiErrorMessage(
-          error,
-          "Something went wrong while clearing your library."
-        ),
-        flaggedDescription: getApiErrorMessage(
           error,
           "Something went wrong while clearing your library."
         ),

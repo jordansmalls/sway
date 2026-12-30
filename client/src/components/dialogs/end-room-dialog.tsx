@@ -65,10 +65,8 @@ const EndRoomDialog: React.FC<EndRoomDialogProps> = ({
 
   const handleEndRoom = async () => {
     if (!roomCode && !roomId) {
-      toast.error("Oops! Something went wrong.", {
-        flaggedTitle: "Oops. Couldn't end room.",
+      toast.error("Oops. Couldn't end room.", {
         description: "Room code or Room ID is required.",
-        flaggedDescription: "Room code or Room ID is required.",
       })
       return;
     }
@@ -83,21 +81,16 @@ const EndRoomDialog: React.FC<EndRoomDialogProps> = ({
       }
 
       if (!resolvedRoomId) {
-        toast.error("Oops! Something went wrong.", {
-          flaggedTitle: "Oops. Room not found.",
-          description: "We could not find the room to end, please try again.",
-          flaggedDescription: "We could not find the room to end. Please try again.",
+        toast.error("Oops. Room not found.", {
+          description: "We could not find the room to end. Please try again.",
         })
         return;
       }
 
       await endRoomMutation.mutateAsync({ roomId: resolvedRoomId });
 
-      toast.success('The party is now over!', {
-        flaggedTitle: "That's a Wrap!",
+      toast.success("That's a Wrap!", {
         description:
-          demo ? 'Your demo room is closed. Check out the room recap or reset the demo to keep exploring.' : 'Your room is closed to new requests. Check out the room recap or review the tracklist.',
-        flaggedDescription:
           demo ? 'Your demo room is closed. Check out the room recap or reset the demo to keep exploring.' : 'Your room is closed to new requests. Check out the room recap or review the tracklist.',
       });
 
@@ -115,10 +108,8 @@ const EndRoomDialog: React.FC<EndRoomDialogProps> = ({
       }
     } catch (err) {
       console.error('There was an error ending the room:', err);
-      toast.error("Couldn't end the room", {
-        flaggedTitle: "Oops. Couldn't end the room.",
+      toast.error("Oops. Couldn't end the room.", {
         description: getApiErrorMessage(err, 'Please try again. Your room is still open.'),
-        flaggedDescription: getApiErrorMessage(err, 'Please try again. Your room is still open.'),
       })
     }
   };

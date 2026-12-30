@@ -12,13 +12,11 @@ import { Label } from "@/components/ui/label"
 import {
   hasModeratorsFeature,
   hasRecapShareCardFeature,
-  hasToastDescriptionsFeature,
 } from "@/lib/feature-flags"
 
 export default function Flag() {
   const user = useCurrentUser()
   const enabled = hasModeratorsFeature(user)
-  const toastDescriptionsEnabled = hasToastDescriptionsFeature(user)
   const recapShareCardEnabled = hasRecapShareCardFeature(user)
   const [code, setCode] = useState("")
   const [error, setError] = useState("")
@@ -32,18 +30,17 @@ export default function Flag() {
     try {
       const result = await toggleMutation.mutateAsync(code.trim())
       setCode("")
-      toast.success(result.enabled ? "Feature flag enabled" : "Feature flag disabled", {
-        flaggedTitle: result.enabled ? "Feature Flag Enabled." : "Feature Flag Disabled.",
-        description: result.message,
-        flaggedDescription: result.message,
-      })
+      toast.success(
+        result.enabled ? "Feature Flag Enabled." : "Feature Flag Disabled.",
+        {
+          description: result.message,
+        }
+      )
     } catch (err) {
       const message = getApiErrorMessage(err, "Unable to toggle feature flag.")
       setError(message)
-      toast.error("Couldn't update flag", {
-        flaggedTitle: "Oops. Couldn't update flag.",
+      toast.error("Oops. Couldn't update flag.", {
         description: message,
-        flaggedDescription: message,
       })
     }
   }
@@ -73,12 +70,6 @@ export default function Flag() {
         <div className="flex flex-wrap gap-1.5">
           <Badge variant={enabled ? "default" : "outline"} className="text-[11px]">
             Moderators: {enabled ? "On" : "Off"}
-          </Badge>
-          <Badge
-            variant={toastDescriptionsEnabled ? "default" : "outline"}
-            className="text-[11px]"
-          >
-            Toast Copy: {toastDescriptionsEnabled ? "On" : "Off"}
           </Badge>
           <Badge
             variant={recapShareCardEnabled ? "default" : "outline"}

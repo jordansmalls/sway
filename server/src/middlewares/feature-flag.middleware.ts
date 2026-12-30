@@ -1,11 +1,10 @@
 import type { NextFunction, Request, Response } from "express";
 
-export type FeatureFlagKey = "moderators" | "toastDescriptions" | "recapShareCard";
+export type FeatureFlagKey = "moderators" | "recapShareCard";
 
 type UserWithFlags = {
     featureFlags?: {
         moderators?: boolean | null;
-        toastDescriptions?: boolean | null;
         recapShareCard?: boolean | null;
     } | null;
 } | null | undefined;
@@ -13,15 +12,11 @@ type UserWithFlags = {
 export const hasModeratorsFlag = (user: UserWithFlags): boolean =>
     Boolean(user?.featureFlags?.moderators);
 
-export const hasToastDescriptionsFlag = (user: UserWithFlags): boolean =>
-    Boolean(user?.featureFlags?.toastDescriptions);
-
 export const hasRecapShareCardFlag = (user: UserWithFlags): boolean =>
     Boolean(user?.featureFlags?.recapShareCard);
 
 export const serializeFeatureFlags = (user: UserWithFlags) => ({
     moderators: hasModeratorsFlag(user),
-    toastDescriptions: hasToastDescriptionsFlag(user),
     recapShareCard: hasRecapShareCardFlag(user),
 });
 

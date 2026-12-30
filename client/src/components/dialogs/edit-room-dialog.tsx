@@ -141,10 +141,8 @@ export function EditRoomDialog({
   // Check auth (ownership)
   useEffect(() => {
     if (open && user && !isOwner) {
-      toast.error('Oops! Edit access denied.', {
-        flaggedTitle: 'Oops. Edit access denied.',
+      toast.error('Oops. Edit access denied.', {
         description: "You're not authorized to make changes to this room.",
-        flaggedDescription: "You're not authorized to make changes to this room.",
       });
     }
   }, [isOwner, open, user]);
@@ -181,10 +179,8 @@ export function EditRoomDialog({
     e.preventDefault();
 
     if (!isOwner) {
-      toast.error('Oops! Edit access denied.', {
-        flaggedTitle: 'Oops. Edit access denied.',
+      toast.error('Oops. Edit access denied.', {
         description: "You're not authorized to make changes to this room.",
-        flaggedDescription: "You're not authorized to make changes to this room.",
       });
       return;
     }
@@ -203,23 +199,16 @@ export function EditRoomDialog({
         doNotPlay,
       });
 
-      toast.success('Room updated successfully!', {
-        flaggedTitle: 'Room Updated!',
+      toast.success('Room Updated!', {
         description: 'Your changes have been saved.',
-        flaggedDescription: 'Your changes have been saved.',
       });
 
       // close dialog
       setOpen(false);
     } catch (err) {
       console.error(err);
-      toast.error("Oops! Something went wrong.", {
-        flaggedTitle: "Oops. Couldn't update room.",
+      toast.error("Oops. Couldn't update room.", {
         description: getApiErrorMessage(
-          err,
-          "We're having trouble updating the room, please try again."
-        ),
-        flaggedDescription: getApiErrorMessage(
           err,
           "We're having trouble updating the room. Please try again."
         ),

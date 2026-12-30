@@ -72,10 +72,6 @@ const userSchema = new mongoose.Schema(
                 type: Boolean,
                 default: false,
             },
-            toastDescriptions: {
-                type: Boolean,
-                default: false,
-            },
             recapShareCard: {
                 type: Boolean,
                 default: false,

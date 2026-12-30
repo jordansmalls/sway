@@ -60,10 +60,8 @@ export function ModeratorChat({
       await sendMutation.mutateAsync(body)
       setDraft("")
     } catch (error) {
-      toast.error("Couldn't send message", {
-        flaggedTitle: "Oops. Couldn't send message.",
+      toast.error("Oops. Couldn't send message.", {
         description: getApiErrorMessage(error, "Please try again."),
-        flaggedDescription: getApiErrorMessage(error, "Please try again."),
       })
     }
   }

@@ -49,10 +49,8 @@ const RequestDialogAdmin = ({
 
   const createRequest = async () => {
     if (!selectedTrack) {
-      toast.error("Choose a track first", {
-        flaggedTitle: "Which Track?",
+      toast.error("Which Track?", {
         description: "Search for a song and select a result before adding it to the queue.",
-        flaggedDescription: "Search for a song and select a result before adding it to the queue.",
       })
       return;
     }
@@ -68,21 +66,15 @@ const RequestDialogAdmin = ({
       setIsOpen(false);
       setSelectedTrack(null);
 
-      toast.success(alreadyQueued ? "Vote added" : "Track added", {
-        flaggedTitle: alreadyQueued ? "Vote Added!" : "Track Added!",
+      toast.success(alreadyQueued ? "Vote Added!" : "Track Added!", {
         description: alreadyQueued
-          ? `${selectedTrack.name} is already queued. Your vote has been added.`
-          : `${selectedTrack.name} by ${selectedTrack.artist} has been added to the queue.`,
-        flaggedDescription: alreadyQueued
           ? `${selectedTrack.name} is already queued. Your vote has been added.`
           : `${selectedTrack.name} by ${selectedTrack.artist} has been added to the queue.`,
       })
 
     } catch (err) {
-      toast.error("Oops! Your request couldn't be processed.", {
-        flaggedTitle: "Oops. Couldn't add track.",
+      toast.error("Oops. Couldn't add track.", {
         description: getApiErrorMessage(err, 'Please try again in a moment.'),
-        flaggedDescription: getApiErrorMessage(err, 'Please try again in a moment.'),
       });
     }
   };

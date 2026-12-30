@@ -50,9 +50,7 @@ export function SignupForm({ className, ...props }: React.ComponentProps<'form'>
     try {
       const { user } = await signupMutation.mutateAsync({ email: normalizedEmail, password });
       toast.success('Welcome!', {
-        flaggedTitle: 'Welcome!',
         description: "We're excited to get you started.",
-        flaggedDescription: "We're excited to get you started.",
       });
       navigate(user.hasUsername ? '/dashboard' : '/username', { replace: true });
     } catch (error) {

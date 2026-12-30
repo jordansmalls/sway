@@ -90,10 +90,8 @@ const RequestDialog = ({
 
   const createRequest = async () => {
     if (!selectedTrack) {
-      toast.error("Oops! You didn't pick a song.", {
-        flaggedTitle: "Forgot to Pick a Song?",
-        description: "Please select a song before attempting to send off your request.",
-        flaggedDescription: "Please select a song before sending your request.",
+      toast.error("Forgot to Pick a Song?", {
+        description: "Please select a song before sending your request.",
       })
       return;
     }
@@ -109,12 +107,8 @@ const RequestDialog = ({
       setIsOpen(false);
       setSelectedTrack(null);
       setRequestedBy('');
-      toast.success(alreadyQueued ? 'Vote added' : 'Request sent!', {
-        flaggedTitle: alreadyQueued ? 'Vote Added!' : 'Request Sent!',
+      toast.success(alreadyQueued ? 'Vote Added!' : 'Request Sent!', {
         description: alreadyQueued
-          ? `${selectedTrack.name} is already queued. Your vote has been added.`
-          : `${selectedTrack.name} by ${selectedTrack.artist} has been added to the queue.`,
-        flaggedDescription: alreadyQueued
           ? `${selectedTrack.name} is already queued. Your vote has been added.`
           : `${selectedTrack.name} by ${selectedTrack.artist} has been added to the queue.`,
       });
@@ -123,13 +117,8 @@ const RequestDialog = ({
         ? error.response?.data?.code
         : undefined;
       const guardrailCopy = errorCode ? GUARDRAIL_ERROR_COPY[errorCode] : undefined;
-      toast.error(guardrailCopy?.title ?? "Oops! Your request couldn't be processed.", {
-        flaggedTitle: guardrailCopy?.title ?? "Oops. Couldn't send request.",
+      toast.error(guardrailCopy?.title ?? "Oops. Couldn't send request.", {
         description: getApiErrorMessage(
-          error,
-          guardrailCopy?.fallback ?? 'Please try again in a moment.'
-        ),
-        flaggedDescription: getApiErrorMessage(
           error,
           guardrailCopy?.fallback ?? 'Please try again in a moment.'
         ),

@@ -497,15 +497,8 @@ export function DeepInsightsStudio({
     try {
       const res = await generateMutation.mutateAsync()
       setSelectedReportId(res.report._id)
-      toast.success("Weekly Deep Insights ready", {
-        flaggedTitle: "Weekly Deep Insights Ready!",
+      toast.success("Weekly Deep Insights Ready!", {
         description:
-          res.report.aiStatus === "ready"
-            ? "Your AI-synthesized weekly DJ dossier has been saved and counted toward your AI usage."
-            : res.report.aiStatus === "limit_reached"
-              ? "Deterministic analytics saved — AI synthesis was skipped because your account AI limit was reached."
-              : "Your deep analytics snapshot has been saved.",
-        flaggedDescription:
           res.report.aiStatus === "ready"
             ? "Your weekly DJ dossier has been saved!"
             : res.report.aiStatus === "limit_reached"
@@ -513,13 +506,8 @@ export function DeepInsightsStudio({
               : "Your deep analytics snapshot has been saved.",
       })
     } catch (error) {
-      toast.error("Could not generate Deep Insights", {
-        flaggedTitle: "Oops. Couldn't generate Deep Insights.",
+      toast.error("Oops. Couldn't generate Deep Insights.", {
         description: getApiErrorMessage(
-          error,
-          "You can generate one Deep Insights report every 7 days in production."
-        ),
-        flaggedDescription: getApiErrorMessage(
           error,
           "You can generate one Deep Insights report every 7 days in production."
         ),
@@ -554,20 +542,13 @@ export function DeepInsightsStudio({
     try {
       await navigator.clipboard.writeText(activeReport.synthesis.bookingPitch)
       setCopiedPitch(true)
-      toast.success("Booking pitch copied to clipboard", {
-        flaggedTitle: "Booking Pitch Copied to Clipboard.",
+      toast.success("Booking Pitch Copied to Clipboard.", {
         description: "Ready to paste into emails, press kits, or promoter DMs.",
-        flaggedDescription: "Ready to paste into emails, press kits, or promoter DMs.",
-        flagGatedDescription: true,
       })
     } catch {
-      toast.error("Unable to copy booking pitch", {
-        flaggedTitle: "Oops. Couldn't copy booking pitch.",
+      toast.error("Oops. Couldn't copy booking pitch.", {
         description:
-          "Your browser blocked clipboard access. Select and copy the text manually instead.",
-        flaggedDescription:
           "Your browser blocked clipboard access. Please select and copy the text manually instead.",
-        flagGatedDescription: true,
       })
     }
   }

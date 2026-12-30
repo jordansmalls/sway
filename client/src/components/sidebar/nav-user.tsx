@@ -90,18 +90,14 @@ export function NavUser({
       setIsLoggingOut(true);
       await logout();
 
-      toast.success('See you next time!', {
-        flaggedTitle: 'See You Next Time!',
+      toast.success('See You Next Time!', {
         description: 'You have been successfully logged out.',
-        flaggedDescription: 'You have been successfully logged out.',
       });
       navigate('/login', { replace: true });
     } catch (err) {
       console.error('There was an error attempting to log out:', err);
-      toast.error('Oops! Something went wrong.', {
-        flaggedTitle: "Oops. Couldn't sign out.",
-        description: "We're having trouble logging you out, please try again.",
-        flaggedDescription: "We're having trouble logging you out. Please try again.",
+      toast.error("Oops. Couldn't sign out.", {
+        description: "We're having trouble logging you out. Please try again.",
       });
       setIsLoggingOut(false);
     }

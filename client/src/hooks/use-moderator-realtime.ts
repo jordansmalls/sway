@@ -38,10 +38,8 @@ export function useModeratorUserNotifications(enabled: boolean) {
     const unsubscribes = [
       onModeratorInviteReceived((payload) => {
         queryClient.invalidateQueries({ queryKey: moderatorKeys.myRooms() })
-        toast.info("Room moderator invite", {
-          flaggedTitle: "Ready to Moderate?",
+        toast.info("Ready to Moderate?", {
           description: `${payload.hostUsername ? `@${payload.hostUsername}` : "A DJ"} invited you to moderate ${payload.roomName}.`,
-          flaggedDescription: `${payload.hostUsername ? `@${payload.hostUsername}` : "A DJ"} invited you to moderate ${payload.roomName}.`,
         })
       }),
       onModeratorRevoked(() => {

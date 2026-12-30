@@ -72,16 +72,12 @@ export default function DemoExperience() {
       await queryClient.cancelQueries()
       queryClient.clear()
       setRevision((value) => value + 1)
-      toast.success("Demo reset", {
-        flaggedTitle: "Want more?",
-        description: "Your room and song queue are back to their starting state. Your original session timer is unchanged.",
-        flaggedDescription: "We're glad you're enjoying Sway, so we reset the demo so you can keep exploring.",
+      toast.success("Want more?", {
+        description: "We're glad you're enjoying Sway, so we reset the demo so you can keep exploring.",
       })
     } catch (reason) {
-      toast.error("Couldn't reset the demo", {
-        flaggedTitle: "Oops. Couldn't reset the demo.",
+      toast.error("Oops. Couldn't reset the demo.", {
         description: getApiErrorMessage(reason, "Please try again. Your current demo has been kept."),
-        flaggedDescription: getApiErrorMessage(reason, "Please try again. Your current demo has been kept."),
       })
     }
     finally { setResetting(false) }

@@ -107,7 +107,6 @@ describe("Multi-tenant room moderators and booth chat", () => {
         const meBefore = await request(app).get("/api/users/me").set("Cookie", unflagged.cookie).expect(200);
         expect(meBefore.body.user.featureFlags).toEqual({
             moderators: false,
-            toastDescriptions: false,
             recapShareCard: false,
         });
 
@@ -162,7 +161,6 @@ describe("Multi-tenant room moderators and booth chat", () => {
         expect(enabledRes.body.enabled).toBe(true);
         expect(enabledRes.body.user.featureFlags).toEqual({
             moderators: true,
-            toastDescriptions: false,
             recapShareCard: false,
         });
 
@@ -182,7 +180,6 @@ describe("Multi-tenant room moderators and booth chat", () => {
         expect(disabledRes.body.enabled).toBe(false);
         expect(disabledRes.body.user.featureFlags).toEqual({
             moderators: false,
-            toastDescriptions: false,
             recapShareCard: false,
         });
         expect(disabledRes.body.user.accountRole).toBe("dj");

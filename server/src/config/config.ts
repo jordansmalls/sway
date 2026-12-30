@@ -40,7 +40,6 @@ interface AppConfig {
     posthog_logs_enabled: boolean;
     log_format: string | undefined;
     mods_flag_passcode: string;
-    toasts_flag_passcode: string;
     recap_card_flag_passcode: string;
 }
 
@@ -64,7 +63,6 @@ const config: AppConfig = {
     posthog_logs_enabled: process.env.POSTHOG_LOGS_ENABLED !== "false",
     log_format: process.env.LOG_FORMAT || undefined,
     mods_flag_passcode: process.env.MODS_FLAG_PASSCODE?.trim() || "mods",
-    toasts_flag_passcode: process.env.TOASTS_FLAG_PASSCODE?.trim() || "toasts",
     recap_card_flag_passcode: process.env.RECAP_CARD_FLAG_PASSCODE?.trim() || "recap-card",
 };
 
