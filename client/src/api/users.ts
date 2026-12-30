@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tansta
 import type { AnalyticsSong, AnalyticsTotals } from "@/api/analytics"
 import { apiClient } from "@/api/client"
 import type { AccountRole, ApiMessageResponse, Room, User } from "@/api/types"
+import { syncFeatureFlagsSnapshot } from "@/lib/feature-flags"
 import { identifyPostHogUser, resetPostHogUser } from "@/lib/posthog"
 import { disconnectSocket } from "@/lib/socket"
 
@@ -88,7 +89,10 @@ export const userKeys = {
 export async function getCurrentUser() {
   const { data } = await apiClient.get<CurrentUserResponse>("/api/users/me")
   if (data.user) {
+    syncFeatureFlagsSnapshot(data.user.featureFlags)
     identifyPostHogUser(data.user)
+  } else {
+    syncFeatureFlagsSnapshot(null)
   }
   return data
 }
@@ -212,6 +216,7 @@ export function useToggleFeatureFlagMutation() {
   return useMutation({
     mutationFn: toggleFeatureFlag,
     onSuccess: ({ user }) => {
+      syncFeatureFlagsSnapshot(user.featureFlags)
       disconnectSocket()
       queryClient.setQueryData(userKeys.me(), { success: true, user })
       queryClient.invalidateQueries({ queryKey: userKeys.all })
@@ -224,7 +229,10 @@ export function useDeleteAccountMutation() {
 
   return useMutation({
     mutationFn: deleteAccount,
-    onSuccess: () => clearSession(queryClient),
+    onSuccess: () => {
+      syncFeatureFlagsSnapshot(null)
+      clearSession(queryClient)
+    },
   })
 }
 

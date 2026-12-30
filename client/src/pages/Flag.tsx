@@ -9,11 +9,17 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { hasModeratorsFeature } from "@/lib/feature-flags"
+import {
+  hasModeratorsFeature,
+  hasRecapShareCardFeature,
+  hasToastDescriptionsFeature,
+} from "@/lib/feature-flags"
 
 export default function Flag() {
   const user = useCurrentUser()
   const enabled = hasModeratorsFeature(user)
+  const toastDescriptionsEnabled = hasToastDescriptionsFeature(user)
+  const recapShareCardEnabled = hasRecapShareCardFeature(user)
   const [code, setCode] = useState("")
   const [error, setError] = useState("")
   const toggleMutation = useToggleFeatureFlagMutation()
@@ -54,7 +60,25 @@ export default function Flag() {
             </p>
           </div>
           <Badge variant={enabled ? "default" : "secondary"} className="shrink-0">
-            {enabled ? "Enabled" : "Off"}
+            {enabled ? "Mods On" : "Mods Off"}
+          </Badge>
+        </div>
+
+        <div className="flex flex-wrap gap-1.5">
+          <Badge variant={enabled ? "default" : "outline"} className="text-[11px]">
+            Moderators: {enabled ? "On" : "Off"}
+          </Badge>
+          <Badge
+            variant={toastDescriptionsEnabled ? "default" : "outline"}
+            className="text-[11px]"
+          >
+            Toast Copy: {toastDescriptionsEnabled ? "On" : "Off"}
+          </Badge>
+          <Badge
+            variant={recapShareCardEnabled ? "default" : "outline"}
+            className="text-[11px]"
+          >
+            Recap Card: {recapShareCardEnabled ? "On" : "Off"}
           </Badge>
         </div>
 

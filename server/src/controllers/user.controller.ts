@@ -352,7 +352,27 @@ export const toggleFeatureFlag = async (req: ExpressRequest, res: Response) => {
         });
     }
 
-    if (!matchesFlagPasscode(rawCode.trim(), config.mods_flag_passcode)) {
+    const trimmedCode = rawCode.trim();
+    const flagSpecs = [
+        {
+            key: "moderators" as const,
+            label: "Moderators",
+            passcode: config.mods_flag_passcode,
+        },
+        {
+            key: "toastDescriptions" as const,
+            label: "Toast descriptions",
+            passcode: config.toasts_flag_passcode,
+        },
+        {
+            key: "recapShareCard" as const,
+            label: "Recap share card",
+            passcode: config.recap_card_flag_passcode,
+        },
+    ];
+    const matchedFlag = flagSpecs.find((spec) => matchesFlagPasscode(trimmedCode, spec.passcode));
+
+    if (!matchedFlag) {
         return res.status(403).json({
             success: false,
             error: "Forbidden: invalid code",
@@ -370,19 +390,21 @@ export const toggleFeatureFlag = async (req: ExpressRequest, res: Response) => {
             });
         }
 
-        const nextEnabled = !hasModeratorsFlag(user);
-        user.set("featureFlags.moderators", nextEnabled);
-        if (!nextEnabled && user.accountRole === "moderator") {
+        const currentFlags = serializeFeatureFlags(user);
+        const nextEnabled = !currentFlags[matchedFlag.key];
+        user.set(`featureFlags.${matchedFlag.key}`, nextEnabled);
+        if (matchedFlag.key === "moderators" && !nextEnabled && user.accountRole === "moderator") {
             user.accountRole = "dj";
         }
         const updatedUser = await user.save();
 
         return res.status(200).json({
             success: true,
+            flag: matchedFlag.key,
             enabled: nextEnabled,
             message: nextEnabled
-                ? "Moderators feature enabled for your account."
-                : "Moderators feature disabled for your account.",
+                ? `${matchedFlag.label} feature enabled for your account.`
+                : `${matchedFlag.label} feature disabled for your account.`,
             user: {
                 _id: updatedUser._id,
                 username: updatedUser.username,
