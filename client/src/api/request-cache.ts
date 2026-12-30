@@ -6,6 +6,78 @@ export type RequestAction = "vote" | "playing" | "played" | "delete" | "undo-pla
 export type RequestScope = "active" | "all"
 export type UpsertRequestOptions = { authoritative?: boolean }
 
+const LOCAL_SUBMISSION_TTL_MS = 15_000
+
+type LocalRequestSubmission = {
+  token: number
+  roomId: string
+  spotifyTrackId: string
+  requestId?: string
+  expiresAt: number
+}
+
+let nextLocalSubmissionToken = 1
+const localRequestSubmissions: LocalRequestSubmission[] = []
+
+function pruneExpiredLocalSubmissions(now: number) {
+  for (let index = localRequestSubmissions.length - 1; index >= 0; index -= 1) {
+    if (localRequestSubmissions[index].expiresAt <= now) {
+      localRequestSubmissions.splice(index, 1)
+    }
+  }
+}
+
+export function trackLocalRequestSubmission(
+  roomId: string,
+  spotifyTrackId: string,
+  now = Date.now()
+) {
+  pruneExpiredLocalSubmissions(now)
+  const token = nextLocalSubmissionToken++
+  localRequestSubmissions.push({
+    token,
+    roomId,
+    spotifyTrackId,
+    expiresAt: now + LOCAL_SUBMISSION_TTL_MS,
+  })
+  return token
+}
+
+export function attachLocalRequestId(token: number, requestId: string) {
+  const entry = localRequestSubmissions.find((item) => item.token === token)
+  if (entry) {
+    entry.requestId = requestId
+  }
+}
+
+export function clearLocalRequestSubmission(token: number) {
+  const index = localRequestSubmissions.findIndex((item) => item.token === token)
+  if (index !== -1) {
+    localRequestSubmissions.splice(index, 1)
+  }
+}
+
+export function consumeLocalRequestSubmission(
+  roomId: string,
+  request: Pick<SongRequest, "_id" | "track">,
+  now = Date.now()
+) {
+  pruneExpiredLocalSubmissions(now)
+  const index = localRequestSubmissions.findIndex(
+    (item) =>
+      item.roomId === roomId &&
+      (item.requestId === request._id ||
+        (!item.requestId && item.spotifyTrackId === request.track.spotifyTrackId))
+  )
+  if (index === -1) return false
+  localRequestSubmissions.splice(index, 1)
+  return true
+}
+
+export function resetLocalRequestSubmissions() {
+  localRequestSubmissions.length = 0
+}
+
 export const requestKeys = {
   all: ["requests"] as const,
   byRoom: (roomId: string, scope?: RequestScope) =>

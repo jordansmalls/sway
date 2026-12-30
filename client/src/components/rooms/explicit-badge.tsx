@@ -17,7 +17,7 @@ export function ExplicitBadge({ explicit, className }: ExplicitBadgeProps) {
           role="img"
           aria-label="Explicit"
           className={cn(
-            "inline-flex size-4 shrink-0 select-none items-center justify-center rounded-[3px] bg-muted-foreground/80 text-[10px] leading-none font-semibold text-background",
+            "inline-flex size-3 shrink-0 select-none items-center justify-center rounded-[2px] bg-muted-foreground/80 text-[8px] leading-none font-bold text-background",
             className
           )}
         >

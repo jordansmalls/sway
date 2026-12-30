@@ -1,12 +1,14 @@
 import { useState } from 'react';
+import axios from 'axios';
 import { Link, useParams } from 'react-router-dom';
-import { BadgeCheck, ChevronLeft, Grid3X3, Headphones, Music2, Radio } from 'lucide-react';
+import { AlertCircle, BadgeCheck, ChevronLeft, Grid3X3, Headphones, Music2, Radio, UserX } from 'lucide-react';
 
 import { type AnalyticsSong } from '@/api/analytics';
+import { getApiErrorMessage } from '@/api/client';
 import { useCurrentUserQuery, usePublicProfileQuery } from '@/api/users';
+import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { SwayLogo } from '@/components/sway-logo';
-import NotFound from './def/NotFound';
 
 type ProfileTab = 'requested' | 'played' | 'upvoted';
 
@@ -21,8 +23,6 @@ export default function Profile() {
   const [activeTab, setActiveTab] = useState<ProfileTab>('requested');
   const currentUserQuery = useCurrentUserQuery();
   const profileQuery = usePublicProfileQuery(username);
-
-  if (profileQuery.isError) return <NotFound />;
 
   const isLoadingProfile = profileQuery.isLoading;
   const displayUsername = profileQuery.data?.user.username ?? username;
@@ -52,6 +52,76 @@ export default function Profile() {
   const backHref = isAuthenticated
     ? '/dashboard'
     : 'https://sway.onl';
+
+  if (profileQuery.isError) {
+    const status = axios.isAxiosError(profileQuery.error)
+      ? profileQuery.error.response?.status
+      : undefined;
+    const isUserNotFound = status === 404;
+
+    return (
+      <main className="min-h-screen w-full bg-background text-foreground">
+        <div className="mx-auto flex min-h-screen w-full max-w-5xl flex-col bg-background sm:w-[calc(100%-3rem)] lg:w-[calc(100%-6rem)]">
+          <header className="sticky top-0 z-10 flex h-14 items-center justify-center bg-background/95 px-4 backdrop-blur">
+            <a
+              href={backHref}
+              aria-label={isAuthenticated ? 'Back to dashboard' : 'Back to Sway'}
+              aria-disabled={isResolvingSession}
+              onClick={(event) => {
+                if (isResolvingSession) event.preventDefault();
+              }}
+              className={cn(
+                'absolute left-3 flex size-9 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground sm:left-4',
+                isResolvingSession && 'pointer-events-none opacity-50',
+              )}
+            >
+              <ChevronLeft className="size-5" />
+            </a>
+            <Link to="/"><SwayLogo className="h-6" /></Link>
+          </header>
+
+          <section className="flex flex-1 flex-col items-center justify-center px-6 py-16 text-center">
+            <div className="flex size-16 items-center justify-center rounded-full bg-muted">
+              {isUserNotFound ? (
+                <UserX className="size-7 text-muted-foreground" />
+              ) : (
+                <AlertCircle className="size-7 text-muted-foreground" />
+              )}
+            </div>
+            <h1 className="mt-5 text-xl font-semibold tracking-tight sm:text-2xl">
+              {isUserNotFound ? "This user doesn't exist" : "Couldn't load profile"}
+            </h1>
+            <p className="mt-2 max-w-sm text-sm leading-relaxed text-muted-foreground">
+              {isUserNotFound ? (
+                <>
+                  We couldn&apos;t find a Sway profile for{' '}
+                  <span className="font-medium text-foreground">@{username}</span>. Double-check the
+                  username and try again.
+                </>
+              ) : (
+                getApiErrorMessage(
+                  profileQuery.error,
+                  "We couldn't load this profile right now. Please try again.",
+                )
+              )}
+            </p>
+            <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
+              {!isUserNotFound && (
+                <Button variant="outline" onClick={() => profileQuery.refetch()}>
+                  Try again
+                </Button>
+              )}
+              <Button asChild>
+                <Link to={isAuthenticated ? '/dashboard' : '/'}>
+                  {isAuthenticated ? 'Back to dashboard' : 'Go home'}
+                </Link>
+              </Button>
+            </div>
+          </section>
+        </div>
+      </main>
+    );
+  }
 
   return (
     <main className="min-h-screen w-full bg-background text-foreground">

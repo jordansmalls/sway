@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import { useRoomDetailsQuery } from '../../api';
+import { consumeLocalRequestSubmission } from '@/api/requests';
 import { useCurrentUserQuery } from '../../api/users';
 import { useParams, Navigate, useNavigate } from 'react-router-dom';
 import { ShareDialog } from '../../components/dialogs/share-dialog';
@@ -87,6 +88,7 @@ const RoomAdmin = () => {
   useRoomRealtime(room?._id ?? '', roomCode, {
     role: 'dj',
     onRequestCreated: (request) => {
+      if (consumeLocalRequestSubmission(room?._id ?? '', request)) return;
       toast.success('You Have a New Request!', { description: `${request.track.title} by ${request.track.artist}` });
     },
     onRoomEnded: () => {

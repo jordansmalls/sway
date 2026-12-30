@@ -17,16 +17,20 @@ import type {
 } from "@/api/types"
 
 import {
+  attachLocalRequestId,
+  clearLocalRequestSubmission,
   requestKeys,
   optimisticallyUpdateRequest,
   patchRequestBoothMetaInCache,
   removeRequestFromCaches,
+  trackLocalRequestSubmission,
   upsertRequestInRoomCache,
   type RequestAction,
   type RequestScope,
   type RequestsResponse,
 } from "./request-cache"
 export {
+  consumeLocalRequestSubmission,
   requestKeys,
   getSongRequestRoomId,
   sortRequestsForQueue,
@@ -185,6 +189,10 @@ export function useCreateRequestMutation() {
     mutationKey: requestKeys.all,
     mutationFn: createRequest,
     onMutate: async (input) => {
+      const submissionToken = trackLocalRequestSubmission(
+        input.roomId,
+        input.track.spotifyTrackId || input.track.id
+      )
       await queryClient.cancelQueries({ queryKey: requestKeys.all })
       const cachedRequests =
         queryClient.getQueryData<RequestsResponse>(requestKeys.byRoom(input.roomId))?.requests ??
@@ -192,10 +200,27 @@ export function useCreateRequestMutation() {
       const existing = cachedRequests?.find(
         (item) => item.track.spotifyTrackId === input.track.id && ["pending", "playing"].includes(item.status)
       )
-      return existing ? optimisticallyUpdateRequest(queryClient, existing._id, "vote") : undefined
+      return {
+        rollback: existing ? optimisticallyUpdateRequest(queryClient, existing._id, "vote") : undefined,
+        submissionToken,
+      }
     },
-    onError: (_error, _input, rollback) => rollback?.(),
-    onSuccess: ({ request }) => upsertRequestInRoomCache(queryClient, request, { authoritative: true }),
+    onError: (_error, _input, context) => {
+      if (context?.submissionToken !== undefined) {
+        clearLocalRequestSubmission(context.submissionToken)
+      }
+      context?.rollback?.()
+    },
+    onSuccess: (data, _input, context) => {
+      if (context?.submissionToken !== undefined) {
+        if (data.alreadyQueued) {
+          clearLocalRequestSubmission(context.submissionToken)
+        } else {
+          attachLocalRequestId(context.submissionToken, data.request._id)
+        }
+      }
+      upsertRequestInRoomCache(queryClient, data.request, { authoritative: true })
+    },
   })
 }
 

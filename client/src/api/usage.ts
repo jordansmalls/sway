@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query"
+import { keepPreviousData, useQuery } from "@tanstack/react-query"
 
 import { apiClient } from "@/api/client"
 import type { PlanId } from "@/api/types"
@@ -179,6 +179,7 @@ export function useAccountUsageQuery(
     queryKey: usageKeys.summary(range),
     queryFn: () => getAccountUsageSummary(range),
     enabled: options?.enabled ?? true,
+    placeholderData: keepPreviousData,
   })
 }
 

@@ -9,6 +9,7 @@ import {
   type UsageChartRange,
 } from "@/api/usage"
 import { useCurrentUser } from "@/api/users"
+import { AppLoading } from "@/components/app-loading"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -26,7 +27,6 @@ import {
 } from "@/components/ui/chart"
 import { Progress } from "@/components/ui/progress"
 import { SidebarTrigger } from "@/components/ui/sidebar"
-import { Skeleton } from "@/components/ui/skeleton"
 import {
   Table,
   TableBody,
@@ -393,6 +393,10 @@ export default function Usage() {
         )
       : null
 
+  if (usageQuery.isLoading && !usage) {
+    return <AppLoading label="Loading usage & limits" className="min-h-0 flex-1" />
+  }
+
   return (
     <>
       <header className="sticky top-0 z-10 flex h-[60px] shrink-0 items-center justify-between gap-3 bg-card px-4 sm:px-6">
@@ -475,9 +479,7 @@ export default function Usage() {
           ) : null}
 
           {/* 1. Primary Depleting Limit Bars (first thing seen, unified card) */}
-          {usageQuery.isLoading || !usage ? (
-            <Skeleton className="h-80 w-full rounded-xl" />
-          ) : (
+          {usage ? (
             <section>
               <Card className="gap-0 py-0">
                 <CardContent className="space-y-7 p-5 sm:p-6">
@@ -524,12 +526,10 @@ export default function Usage() {
                 </CardContent>
               </Card>
             </section>
-          )}
+          ) : null}
 
           {/* 2. Daily Usage Bar Chart */}
-          {usageQuery.isLoading || !usage ? (
-            <Skeleton className="h-96 w-full rounded-lg" />
-          ) : (
+          {usage ? (
             <section>
               <Card>
                 <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -741,7 +741,7 @@ export default function Usage() {
                 </CardContent>
               </Card>
             </section>
-          )}
+          ) : null}
 
           {/* 3 & 4. Stacked Column: AI Window Usage Calculator first, then AI Feature Allowance */}
           {usage && windowEstimate ? (

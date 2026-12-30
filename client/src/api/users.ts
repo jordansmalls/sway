@@ -1,3 +1,4 @@
+import axios from "axios"
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query"
 
 import type { AnalyticsSong, AnalyticsTotals } from "@/api/analytics"
@@ -267,5 +268,7 @@ export function usePublicProfileQuery(username: string) {
     queryKey: userKeys.publicProfile(username),
     queryFn: () => getPublicProfile(username),
     enabled: username.length > 0,
+    retry: (failureCount, error) =>
+      !(axios.isAxiosError(error) && error.response?.status === 404) && failureCount < 1,
   })
 }

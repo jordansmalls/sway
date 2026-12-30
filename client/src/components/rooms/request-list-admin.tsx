@@ -460,21 +460,13 @@ const RequestListAdmin: React.FC = () => {
   const handleDeleteRequest = (requestId: string) =>
     runRowAction(requestId, async () => {
       const request = requestsQuery.data?.requests.find((item) => item._id === requestId);
-      const track = request?.track;
       const wasPlayed = request?.status === 'played';
-      const toastId = `deleted-${requestId}`;
 
       try {
         await removeRequestMutation.mutateAsync({ requestId });
-        toast.success('Request removed', {
-          id: toastId,
-          description: track
-            ? `${track.title} by ${track.artist} has been removed from ${wasPlayed ? 'the played history' : 'the queue'}.`
-            : 'The song request has been removed from this room.',
-        });
       } catch (error) {
         toast.error("Couldn't remove the request", {
-          id: toastId,
+          id: `deleted-${requestId}`,
           description: getApiErrorMessage(
             error,
             wasPlayed

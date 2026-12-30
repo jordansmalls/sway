@@ -251,8 +251,8 @@ export function AppSidebar({
                             className="h-8 bg-emerald-500/10 font-medium text-emerald-700 hover:bg-emerald-500/15 hover:text-emerald-800 dark:text-emerald-400 dark:hover:text-emerald-300"
                           >
                             <Link to={roomExperiencePath(`/room/admin/${room.roomCode}`)}>
-                              <span>Join active room</span>
-                              <ChevronRight className="ml-auto size-3.5" />
+                              <span className="min-w-0 flex-1 truncate">Join active room</span>
+                              <ChevronRight className="ml-auto size-3.5 shrink-0" />
                             </Link>
                           </SidebarMenuButton>
                         </SidebarMenuItem>
@@ -264,8 +264,8 @@ export function AppSidebar({
                               isActive={location.pathname === roomPath}
                               className="h-8"
                             >
-                              <Folder className={`size-3.5 text-muted-foreground ${room.active ? "dark:text-icon-gold" : "dark:text-icon-gray"}`} />
-                              <span>{room.roomName}</span>
+                              <Folder className={`size-3.5 shrink-0 text-muted-foreground ${room.active ? "dark:text-icon-gold" : "dark:text-icon-gray"}`} />
+                              <span className="min-w-0 flex-1 truncate" title={room.roomName}>{room.roomName}</span>
                               {room.active ? (
                               <span className="ml-auto flex shrink-0 items-center gap-1 text-[9px] font-semibold uppercase tracking-wide text-emerald-600 dark:text-emerald-400">
                                 <span className="size-1.5 animate-pulse rounded-full bg-emerald-500" />
@@ -350,8 +350,8 @@ export function AppSidebar({
                           className="h-8"
                         >
                           <Link to={modRoomPath}>
-                            <ShieldCheck className="size-3.5 text-violet-500 dark:text-icon-gold" />
-                            <span className="truncate">{room.roomName}</span>
+                            <ShieldCheck className="size-3.5 shrink-0 text-violet-500 dark:text-icon-gold" />
+                            <span className="min-w-0 flex-1 truncate" title={room.roomName}>{room.roomName}</span>
                             <span className="ml-auto flex shrink-0 items-center gap-1 text-[9px] font-semibold uppercase tracking-wide text-emerald-600 dark:text-emerald-400">
                               <span className="size-1.5 animate-pulse rounded-full bg-emerald-500" />
                               Live

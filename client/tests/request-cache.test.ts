@@ -1,11 +1,16 @@
 import { describe, expect, it } from "bun:test";
 import { QueryClient } from "@tanstack/react-query";
 import {
+    attachLocalRequestId,
+    clearLocalRequestSubmission,
+    consumeLocalRequestSubmission,
     optimisticallyUpdateRequest,
     removeRequestFromCaches,
     removeRequestFromRoomCache,
     requestKeys,
+    resetLocalRequestSubmissions,
     sortRequestsForQueue,
+    trackLocalRequestSubmission,
     upsertRequestInRoomCache,
     type RequestsResponse,
 } from "../src/api/request-cache";
@@ -214,5 +219,72 @@ describe("Optimistic request cache", () => {
         upsertRequestInRoomCache(client, { ...song("c", 2, "pending"), updatedAt: new Date(5000).toISOString() });
         expect(client.getQueryData(requestKeys.byRoom("room"))).toBeUndefined();
         expect(activeRows().map((r) => r._id)).toEqual(["a", "b", "c"]);
+    });
+});
+
+describe("Local request submission tracking", () => {
+    it("matches socket request:created arriving before or after HTTP response", () => {
+        resetLocalRequestSubmissions();
+
+        // Case 1: Socket arrives before HTTP response attaches requestId
+        const tokenBefore = trackLocalRequestSubmission("room-1", "track-1", 1_000);
+        expect(consumeLocalRequestSubmission("room-1", song("req-1", 0, "pending"), 1_050)).toBe(false);
+        expect(
+            consumeLocalRequestSubmission(
+                "room-1",
+                { _id: "req-1", track: { ...song("req-1", 0).track, spotifyTrackId: "track-1" } },
+                1_050
+            )
+        ).toBe(true);
+        // Consumed once only
+        expect(
+            consumeLocalRequestSubmission(
+                "room-1",
+                { _id: "req-1", track: { ...song("req-1", 0).track, spotifyTrackId: "track-1" } },
+                1_060
+            )
+        ).toBe(false);
+        attachLocalRequestId(tokenBefore, "req-1"); // safe no-op after consumption
+
+        // Case 2: HTTP response attaches requestId before socket arrives
+        const tokenAfter = trackLocalRequestSubmission("room-1", "track-2", 2_000);
+        attachLocalRequestId(tokenAfter, "req-2");
+        expect(
+            consumeLocalRequestSubmission(
+                "room-1",
+                { _id: "req-other", track: { ...song("req-other", 0).track, spotifyTrackId: "track-2" } },
+                2_050
+            )
+        ).toBe(false);
+        expect(
+            consumeLocalRequestSubmission(
+                "room-1",
+                { _id: "req-2", track: { ...song("req-2", 0).track, spotifyTrackId: "track-2" } },
+                2_060
+            )
+        ).toBe(true);
+    });
+
+    it("clears failed submissions and expires stale entries", () => {
+        resetLocalRequestSubmissions();
+
+        const failedToken = trackLocalRequestSubmission("room-1", "track-3", 1_000);
+        clearLocalRequestSubmission(failedToken);
+        expect(
+            consumeLocalRequestSubmission(
+                "room-1",
+                { _id: "req-3", track: { ...song("req-3", 0).track, spotifyTrackId: "track-3" } },
+                1_050
+            )
+        ).toBe(false);
+
+        trackLocalRequestSubmission("room-1", "track-4", 1_000);
+        expect(
+            consumeLocalRequestSubmission(
+                "room-1",
+                { _id: "req-4", track: { ...song("req-4", 0).track, spotifyTrackId: "track-4" } },
+                20_000
+            )
+        ).toBe(false);
     });
 });
