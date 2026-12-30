@@ -46,6 +46,30 @@ const roomSchema = Schema.create(
             type: Date,
             default: null,
         },
+        preEventMode: {
+            type: Boolean,
+            default: false,
+        },
+        crateOnlyMode: {
+            type: Boolean,
+            default: false,
+        },
+        doNotPlay: {
+            tracks: {
+                type: [
+                    {
+                        spotifyTrackId: { type: String, trim: true, default: null },
+                        title: { type: String, trim: true, required: true, maxlength: 200 },
+                        artist: { type: String, trim: true, default: "", maxlength: 200 },
+                    },
+                ],
+                default: [],
+            },
+            artists: {
+                type: [{ type: String, trim: true, maxlength: 120 }],
+                default: [],
+            },
+        },
         allowExplicit: {
             type: Boolean,
             default: true,

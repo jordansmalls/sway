@@ -21,6 +21,11 @@ import Room from "../models/room.model.js";
 import Request from "../models/request.model.js";
 import { resolveRequestTrack } from "../services/request-track.js";
 import { isAcceptedModeratorOrOwner } from "../services/room-access.js";
+import {
+    isTrackBlockedByDoNotPlay,
+    isTrackInDjLibrary,
+    type DoNotPlayList,
+} from "../services/room-guardrails.js";
 import { emitRequestBoothMeta } from "../services/moderator-socket.js";
 import { hasModeratorsFlag } from "../middlewares/feature-flag.middleware.js";
 import { logger, trackEvent } from "../config/logger.js";
@@ -65,6 +70,10 @@ export const emitRoomUpdated = (
         allowExplicit: boolean;
         acceptingRequests?: boolean;
         maxPendingPerGuest?: number;
+        preEventMode?: boolean;
+        scheduledAt?: Date | string | null;
+        crateOnlyMode?: boolean;
+        doNotPlay?: DoNotPlayList;
     },
 ) => {
     // normalize payload: include roomId as `roomId` so client can check easily
@@ -75,6 +84,10 @@ export const emitRoomUpdated = (
         allowExplicit: updatedData.allowExplicit,
         ...(updatedData.acceptingRequests !== undefined ? { acceptingRequests: updatedData.acceptingRequests } : {}),
         ...(updatedData.maxPendingPerGuest !== undefined ? { maxPendingPerGuest: updatedData.maxPendingPerGuest } : {}),
+        ...(updatedData.preEventMode !== undefined ? { preEventMode: updatedData.preEventMode } : {}),
+        ...(updatedData.scheduledAt !== undefined ? { scheduledAt: updatedData.scheduledAt } : {}),
+        ...(updatedData.crateOnlyMode !== undefined ? { crateOnlyMode: updatedData.crateOnlyMode } : {}),
+        ...(updatedData.doNotPlay !== undefined ? { doNotPlay: updatedData.doNotPlay } : {}),
     };
     emitToRoom(roomId, "room:updated", payload);
 };
@@ -152,7 +165,9 @@ export const createRequest = async (req: ExpressRequest, res: Response, next: Ne
     }
 
     // Check if room exists without loading the base64 QR payload.
-    const room = await Room.findById(roomId).select("active allowExplicit acceptingRequests maxPendingPerGuest").lean();
+    const room = await Room.findById(roomId)
+        .select("roomCreator active allowExplicit acceptingRequests maxPendingPerGuest crateOnlyMode doNotPlay")
+        .lean();
     if (!room) {
         return res.status(404).json({
             success: false,
@@ -180,6 +195,20 @@ export const createRequest = async (req: ExpressRequest, res: Response, next: Ne
         code: "TRACK_REJECTED",
         error: "Track was rejected",
         message: "This song was declined by the DJ for this room.",
+    });
+
+    const trackBlockedResponse = () => res.status(409).json({
+        success: false,
+        code: "TRACK_BLOCKED",
+        error: "Not available for this event",
+        message: "Not available for this event.",
+    });
+
+    const crateOnlyBlockedResponse = () => res.status(409).json({
+        success: false,
+        code: "CRATE_ONLY_BLOCKED",
+        error: "Crate-only mode",
+        message: "Only tracks from the DJ's library can be requested in this room.",
     });
 
     // Ended rooms are history; neither new requests nor duplicate upvotes may change them.
@@ -251,9 +280,9 @@ export const createRequest = async (req: ExpressRequest, res: Response, next: Ne
         // and we still need metadata, exit the lock, resolve once outside it, and re-enter.
         for (let attempt = 0; attempt < 2; attempt++) {
             const outcome = await withQueueAdmission<AdmissionOutcome>(canonicalRoomId, async () => {
-                // updateRoom changes allowExplicit/acceptingRequests/maxPendingPerGuest under this lock.
+                // updateRoom changes allowExplicit/acceptingRequests/maxPendingPerGuest/doNotPlay/crateOnlyMode under this lock.
                 const latestRoom = await Room.findById(room._id)
-                    .select("active allowExplicit acceptingRequests maxPendingPerGuest")
+                    .select("roomCreator active allowExplicit acceptingRequests maxPendingPerGuest crateOnlyMode doNotPlay")
                     .lean();
                 if (!latestRoom) {
                     return {
@@ -305,6 +334,18 @@ export const createRequest = async (req: ExpressRequest, res: Response, next: Ne
                         }
                     }
                     if (!metadata) return { resolveInput: track };
+                    if (!isRoomStaff) {
+                        const dnpCheck = isTrackBlockedByDoNotPlay(metadata, latestRoom.doNotPlay);
+                        if (dnpCheck.blocked) {
+                            return { response: trackBlockedResponse() };
+                        }
+                        if (latestRoom.crateOnlyMode === true) {
+                            const { inLibrary } = await isTrackInDjLibrary(latestRoom.roomCreator, metadata);
+                            if (!inLibrary) {
+                                return { response: crateOnlyBlockedResponse() };
+                            }
+                        }
+                    }
                     await checkQueueCapacity(canonicalRoomId, guestId, {
                         roomOwner: isRoomStaff,
                         maxPendingPerGuest: latestRoom.maxPendingPerGuest ?? DEFAULT_MAX_PENDING_PER_GUEST,

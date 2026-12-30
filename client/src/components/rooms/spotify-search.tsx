@@ -6,9 +6,11 @@ import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { Spinner } from '../ui/spinner';
 import { useSearchTracksQuery, useVibeSearchMutation } from '@/api/spotify';
+import type { DoNotPlayList } from '@/api/types';
 import { useDemoSession } from '@/components/demo/demo-context';
 import { getApiErrorMessage } from '@/api/client';
 import { formatDuration } from '@/lib/format';
+import { isSpotifyTrackBlockedByDoNotPlay } from '@/lib/room-guardrails';
 import { cn } from '@/lib/utils';
 import {
   shouldSuggestVibeSearch,
@@ -31,12 +33,13 @@ export interface SpotifySearchTrack {
 interface SpotifySearchProps {
   onTrackSelect: (track: SpotifySearchTrack) => void;
   allowExplicit?: boolean;
+  doNotPlay?: DoNotPlayList | null;
   roomId?: string;
 }
 
 type SearchMode = 'literal' | 'vibe';
 
-const SpotifySearch = ({ onTrackSelect, allowExplicit = true, roomId }: SpotifySearchProps) => {
+const SpotifySearch = ({ onTrackSelect, allowExplicit = true, doNotPlay, roomId }: SpotifySearchProps) => {
   const demo = useDemoSession();
   const [mode, setMode] = useState<SearchMode>('literal');
   const [isPopoverOpen, setIsPopoverOpen] = useState(false);
@@ -55,10 +58,21 @@ const SpotifySearch = ({ onTrackSelect, allowExplicit = true, roomId }: SpotifyS
   const vibeResults = vibeData?.tracks ?? [];
 
   // Unknown (undefined) stays selectable; the server makes the final call.
-  const isBlocked = (track: SpotifySearchTrack) => !allowExplicit && track.explicit === true;
+  const getBlockReason = (track: SpotifySearchTrack): 'explicit' | 'do_not_play' | null => {
+    if (!allowExplicit && track.explicit === true) return 'explicit';
+    if (
+      isSpotifyTrackBlockedByDoNotPlay(
+        { id: track.id, name: track.name, artists: track.artist },
+        doNotPlay
+      )
+    ) {
+      return 'do_not_play';
+    }
+    return null;
+  };
 
   const handleSelect = (track: SpotifySearchTrack) => {
-    if (isBlocked(track)) return;
+    if (getBlockReason(track) !== null) return;
     onTrackSelect(track);
     setSearch('');
     setVibePrompt('');
@@ -176,7 +190,12 @@ const SpotifySearch = ({ onTrackSelect, allowExplicit = true, roomId }: SpotifyS
     shouldSuggestVibeSearch(debouncedSearchValue, literalResults.length);
 
   const renderTrackRow = (track: SpotifySearchTrack) => {
-    const blocked = isBlocked(track);
+    const blockReason = getBlockReason(track);
+    const blocked = blockReason !== null;
+    const blockLabel =
+      blockReason === 'do_not_play'
+        ? 'Not available for this event'
+        : 'Not allowed in this room';
     return (
       <button
         type="button"
@@ -204,7 +223,7 @@ const SpotifySearch = ({ onTrackSelect, allowExplicit = true, roomId }: SpotifyS
           </div>
           <div className="truncate text-xs text-muted-foreground">{track.artist}</div>
           {blocked && (
-            <div className="truncate text-xs text-muted-foreground">Not allowed in this room</div>
+            <div className="truncate text-xs text-muted-foreground">{blockLabel}</div>
           )}
         </div>
         <div className="shrink-0 text-xs tabular-nums text-muted-foreground">

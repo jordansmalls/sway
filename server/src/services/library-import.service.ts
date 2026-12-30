@@ -301,11 +301,34 @@ export type CamelotCompatibility =
     | "clash"
     | "unknown";
 
+export type BpmRelation = "direct" | "half_time" | "double_time";
+
+export interface EffectiveBpmMatch {
+    bpmRelation: BpmRelation | null;
+    effectiveBpmDelta: number | null;
+    bpmPercentDelta: number | null;
+    isBpmCompatible: boolean;
+}
+
+export interface MixBridgeSuggestionDTO {
+    title: string;
+    artist: string;
+    bpm: number | null;
+    camelotKey: string | null;
+    sharedCrateCount: number;
+    reason: string;
+}
+
 export interface MixFitDTO {
     bpmDelta: number | null;
+    effectiveBpmDelta?: number | null;
+    bpmPercentDelta?: number | null;
+    bpmRelation?: BpmRelation | null;
     camelotCompatibility: CamelotCompatibility;
     sharedCrateCount: number;
     score: number | null;
+    isMixableNow?: boolean;
+    bridgeSuggestions?: MixBridgeSuggestionDTO[];
 }
 
 export interface AnchorTrackInput {
@@ -314,6 +337,7 @@ export interface AnchorTrackInput {
     bpm?: number | string | null;
     key?: string | null;
     camelotKey?: string | null;
+    includeMixRadar?: boolean;
 }
 
 export interface LibraryMatchTrackQuery {
@@ -1912,17 +1936,77 @@ const CAMELOT_COMPATIBILITY_SCORES: Record<Exclude<CamelotCompatibility, "unknow
     clash: 20,
 };
 
+const BPM_COMPATIBLE_MAX_PERCENT_DELTA = 6;
+const MAX_BRIDGE_SUGGESTIONS = 2;
+const BRIDGE_CONNECTION_QUERY_LIMIT = 120;
+
+export function isCamelotMixable(compatibility: CamelotCompatibility): boolean {
+    return (
+        compatibility === "exact" ||
+        compatibility === "adjacent" ||
+        compatibility === "relative"
+    );
+}
+
+export function computeEffectiveBpmMatch(
+    anchorBpm: number | null | undefined,
+    candidateBpm: number | null | undefined,
+): EffectiveBpmMatch {
+    if (
+        anchorBpm == null ||
+        candidateBpm == null ||
+        !Number.isFinite(anchorBpm) ||
+        !Number.isFinite(candidateBpm) ||
+        anchorBpm <= 0 ||
+        candidateBpm <= 0
+    ) {
+        return {
+            bpmRelation: null,
+            effectiveBpmDelta: null,
+            bpmPercentDelta: null,
+            isBpmCompatible: false,
+        };
+    }
+
+    const alignments: Array<{ relation: BpmRelation; delta: number }> = [
+        { relation: "direct", delta: candidateBpm - anchorBpm },
+        { relation: "half_time", delta: candidateBpm * 2 - anchorBpm },
+        { relation: "double_time", delta: candidateBpm / 2 - anchorBpm },
+    ];
+
+    let best = alignments[0]!;
+    for (let i = 1; i < alignments.length; i++) {
+        const option = alignments[i]!;
+        if (Math.abs(option.delta) < Math.abs(best.delta)) {
+            best = option;
+        }
+    }
+
+    const effectiveBpmDelta = roundTwoDecimals(best.delta);
+    const bpmPercentDelta = roundOneDecimal((Math.abs(effectiveBpmDelta) / anchorBpm) * 100);
+    const isBpmCompatible = bpmPercentDelta <= BPM_COMPATIBLE_MAX_PERCENT_DELTA;
+
+    return {
+        bpmRelation: best.relation,
+        effectiveBpmDelta,
+        bpmPercentDelta,
+        isBpmCompatible,
+    };
+}
+
 export function computeMixFit(params: {
     anchorBpm: number | null;
     anchorCamelotKey: string | null;
     candidateBpm: number | null;
     candidateCamelotKey: string | null;
     sharedCrateCount: number;
+    includeMixRadar?: boolean;
 }): MixFitDTO {
     const bpmDelta =
         params.anchorBpm != null && params.candidateBpm != null
             ? roundTwoDecimals(params.candidateBpm - params.anchorBpm)
             : null;
+    const bpmMatch = computeEffectiveBpmMatch(params.anchorBpm, params.candidateBpm);
     const camelotCompatibility = evaluateCamelotCompatibility(
         params.anchorCamelotKey,
         params.candidateCamelotKey,
@@ -1930,10 +2014,22 @@ export function computeMixFit(params: {
     const sharedCrateCount = Math.max(0, Math.floor(params.sharedCrateCount));
 
     const hasHarmonic = camelotCompatibility !== "unknown";
-    const hasTempo = bpmDelta !== null;
+    const hasTempo = bpmDelta !== null && bpmMatch.effectiveBpmDelta !== null;
     const hasCrate = sharedCrateCount > 0;
 
     if (!hasHarmonic && !hasTempo && !hasCrate) {
+        if (params.includeMixRadar) {
+            return {
+                bpmDelta: null,
+                effectiveBpmDelta: null,
+                bpmPercentDelta: null,
+                bpmRelation: null,
+                camelotCompatibility: "unknown",
+                sharedCrateCount: 0,
+                score: null,
+                isMixableNow: false,
+            };
+        }
         return {
             bpmDelta: null,
             camelotCompatibility: "unknown",
@@ -1942,8 +2038,20 @@ export function computeMixFit(params: {
         };
     }
 
+    const harmonicCompatible = isCamelotMixable(camelotCompatibility);
+    let isMixableNow = false;
+    if (hasTempo && hasHarmonic) {
+        isMixableNow = bpmMatch.isBpmCompatible && harmonicCompatible;
+    } else if (hasTempo) {
+        isMixableNow = bpmMatch.isBpmCompatible;
+    } else if (hasHarmonic) {
+        isMixableNow = harmonicCompatible;
+    }
+
     const harmonicScore = hasHarmonic ? CAMELOT_COMPATIBILITY_SCORES[camelotCompatibility] : 0;
-    const tempoScore = hasTempo ? Math.max(0, Math.min(100, 100 - Math.abs(bpmDelta) * 4)) : 0;
+    const tempoScore = hasTempo
+        ? Math.max(0, Math.min(100, 100 - Math.abs(bpmMatch.effectiveBpmDelta!) * 4))
+        : 0;
     const crateScore = hasCrate ? Math.min(100, 60 + sharedCrateCount * 20) : 0;
 
     let weightedSum = 0;
@@ -1971,10 +2079,278 @@ export function computeMixFit(params: {
 
     return {
         bpmDelta,
+        effectiveBpmDelta: bpmMatch.effectiveBpmDelta,
+        bpmPercentDelta: bpmMatch.bpmPercentDelta,
+        bpmRelation: bpmMatch.bpmRelation,
         camelotCompatibility,
         sharedCrateCount,
         score,
+        isMixableNow,
     };
+}
+
+interface TrackConnectionBridgeRow {
+    trackA: ConnectionTrackRefDTO;
+    trackB: ConnectionTrackRefDTO;
+    sharedCrateCount: number;
+    weight: number;
+}
+
+interface BridgeNeighborEdge {
+    track: ConnectionTrackRefDTO;
+    sharedCrateCount: number;
+    weight: number;
+}
+
+function formatTrackSpec(bpm: number | null | undefined, camelotKey: string | null | undefined): string {
+    const parts: string[] = [];
+    if (typeof bpm === "number" && Number.isFinite(bpm)) {
+        parts.push(`${Math.round(bpm)} BPM`);
+    }
+    if (camelotKey) {
+        parts.push(camelotKey);
+    }
+    return parts.join(" · ");
+}
+
+function upsertNeighborEdge(
+    map: Map<string, BridgeNeighborEdge>,
+    track: ConnectionTrackRefDTO,
+    sharedCrateCount: number,
+    weight: number,
+): void {
+    const existing = map.get(track.fingerprint);
+    if (
+        !existing ||
+        sharedCrateCount > existing.sharedCrateCount ||
+        (sharedCrateCount === existing.sharedCrateCount && weight > existing.weight)
+    ) {
+        map.set(track.fingerprint, { track, sharedCrateCount, weight });
+    }
+}
+
+function selectBridgeSuggestionsForCandidate(params: {
+    anchorFingerprints: Set<string>;
+    candidateFingerprints: Set<string>;
+    anchorBpm: number | null;
+    anchorCamelotKey: string | null;
+    candidateBpm: number | null;
+    candidateCamelotKey: string | null;
+    neighborsByFp: Map<string, Map<string, BridgeNeighborEdge>>;
+}): MixBridgeSuggestionDTO[] {
+    const excluded = new Set<string>([...params.anchorFingerprints, ...params.candidateFingerprints]);
+
+    const anchorNeighbors = new Map<string, BridgeNeighborEdge>();
+    for (const anchorFp of params.anchorFingerprints) {
+        const edges = params.neighborsByFp.get(anchorFp);
+        if (!edges) continue;
+        for (const edge of edges.values()) {
+            if (excluded.has(edge.track.fingerprint)) continue;
+            upsertNeighborEdge(anchorNeighbors, edge.track, edge.sharedCrateCount, edge.weight);
+        }
+    }
+
+    const candidateNeighbors = new Map<string, BridgeNeighborEdge>();
+    for (const candFp of params.candidateFingerprints) {
+        const edges = params.neighborsByFp.get(candFp);
+        if (!edges) continue;
+        for (const edge of edges.values()) {
+            if (excluded.has(edge.track.fingerprint)) continue;
+            upsertNeighborEdge(candidateNeighbors, edge.track, edge.sharedCrateCount, edge.weight);
+        }
+    }
+
+    // Priority 1: Direct 2-hop graph bridges connected to BOTH anchor and candidate.
+    const twoHopRanked: Array<{
+        fingerprint: string;
+        rankScore: number;
+        sharedCrateCount: number;
+        weight: number;
+        suggestion: MixBridgeSuggestionDTO;
+    }> = [];
+
+    for (const [fp, fromAnchor] of anchorNeighbors.entries()) {
+        const fromCandidate = candidateNeighbors.get(fp);
+        if (!fromCandidate) continue;
+        const track = fromAnchor.track;
+        const bpm = typeof track.bpm === "number" ? track.bpm : null;
+        const camelotKey = track.camelotKey ?? null;
+        const spec = formatTrackSpec(bpm, camelotKey);
+        const sharedCrateCount = Math.max(
+            fromAnchor.sharedCrateCount,
+            fromCandidate.sharedCrateCount,
+        );
+        const combinedCrates = fromAnchor.sharedCrateCount + fromCandidate.sharedCrateCount;
+        const combinedWeight = fromAnchor.weight + fromCandidate.weight;
+
+        let rankScore = combinedCrates * 20 + combinedWeight;
+        if (
+            params.anchorBpm != null &&
+            params.candidateBpm != null &&
+            bpm != null &&
+            bpm > Math.min(params.anchorBpm, params.candidateBpm) &&
+            bpm < Math.max(params.anchorBpm, params.candidateBpm)
+        ) {
+            rankScore += 15;
+        }
+        if (
+            isCamelotMixable(evaluateCamelotCompatibility(params.anchorCamelotKey, camelotKey)) ||
+            isCamelotMixable(evaluateCamelotCompatibility(params.candidateCamelotKey, camelotKey))
+        ) {
+            rankScore += 10;
+        }
+
+        twoHopRanked.push({
+            fingerprint: fp,
+            rankScore,
+            sharedCrateCount,
+            weight: combinedWeight,
+            suggestion: {
+                title: track.title,
+                artist: track.artist,
+                bpm,
+                camelotKey,
+                sharedCrateCount,
+                reason: spec ? `Links both crates • ${spec}` : "Links both crates",
+            },
+        });
+    }
+
+    twoHopRanked.sort(
+        (a, b) =>
+            b.rankScore - a.rankScore ||
+            b.sharedCrateCount - a.sharedCrateCount ||
+            b.weight - a.weight ||
+            a.suggestion.title.localeCompare(b.suggestion.title),
+    );
+
+    const picked: MixBridgeSuggestionDTO[] = [];
+    const pickedFingerprints = new Set<string>();
+    for (const item of twoHopRanked) {
+        if (picked.length >= MAX_BRIDGE_SUGGESTIONS) break;
+        picked.push(item.suggestion);
+        pickedFingerprints.add(item.fingerprint);
+    }
+
+    if (picked.length >= MAX_BRIDGE_SUGGESTIONS) {
+        return picked;
+    }
+
+    // Priority 2: Tempo / harmonic midpoint bridges connected to anchor OR candidate.
+    const oneHopPool = new Map<string, BridgeNeighborEdge>();
+    for (const [fp, edge] of anchorNeighbors.entries()) {
+        if (!pickedFingerprints.has(fp)) {
+            upsertNeighborEdge(oneHopPool, edge.track, edge.sharedCrateCount, edge.weight);
+        }
+    }
+    for (const [fp, edge] of candidateNeighbors.entries()) {
+        if (!pickedFingerprints.has(fp)) {
+            upsertNeighborEdge(oneHopPool, edge.track, edge.sharedCrateCount, edge.weight);
+        }
+    }
+
+    const midpointRanked: Array<{
+        fingerprint: string;
+        rankScore: number;
+        sharedCrateCount: number;
+        weight: number;
+        suggestion: MixBridgeSuggestionDTO;
+    }> = [];
+
+    for (const [fp, edge] of oneHopPool.entries()) {
+        const track = edge.track;
+        const bpm = typeof track.bpm === "number" ? track.bpm : null;
+        const camelotKey = track.camelotKey ?? null;
+
+        const hasBothBpms = params.anchorBpm != null && params.candidateBpm != null;
+        const loBpm = hasBothBpms ? Math.min(params.anchorBpm!, params.candidateBpm!) : null;
+        const hiBpm = hasBothBpms ? Math.max(params.anchorBpm!, params.candidateBpm!) : null;
+
+        const isTempoBetween =
+            bpm != null && loBpm != null && hiBpm != null && bpm > loBpm && bpm < hiBpm;
+        const bpmMatchAnchor = computeEffectiveBpmMatch(params.anchorBpm, bpm).isBpmCompatible;
+        const bpmMatchCandidate = computeEffectiveBpmMatch(
+            params.candidateBpm,
+            bpm,
+        ).isBpmCompatible;
+        const harmonicAnchor = isCamelotMixable(
+            evaluateCamelotCompatibility(params.anchorCamelotKey, camelotKey),
+        );
+        const harmonicCandidate = isCamelotMixable(
+            evaluateCamelotCompatibility(params.candidateCamelotKey, camelotKey),
+        );
+
+        if (
+            !isTempoBetween &&
+            !bpmMatchAnchor &&
+            !bpmMatchCandidate &&
+            !harmonicAnchor &&
+            !harmonicCandidate
+        ) {
+            continue;
+        }
+
+        let rankScore = edge.sharedCrateCount * 5 + Math.min(10, edge.weight);
+        if (isTempoBetween && loBpm != null && hiBpm != null && bpm != null) {
+            const midpoint = (loBpm + hiBpm) / 2;
+            const span = Math.max(1, (hiBpm - loBpm) / 2);
+            const closeness = Math.max(0, 1 - Math.abs(bpm - midpoint) / span);
+            rankScore += 40 + closeness * 15;
+        }
+        if (bpmMatchAnchor && bpmMatchCandidate) rankScore += 45;
+        else if (bpmMatchAnchor || bpmMatchCandidate) rankScore += 15;
+
+        if (harmonicAnchor && harmonicCandidate) rankScore += 45;
+        else if (harmonicAnchor || harmonicCandidate) rankScore += 20;
+
+        if ((bpmMatchAnchor && harmonicCandidate) || (bpmMatchCandidate && harmonicAnchor)) {
+            rankScore += 25;
+        }
+
+        const spec = formatTrackSpec(bpm, camelotKey);
+        let reason: string;
+        if (isTempoBetween && params.anchorBpm != null && params.candidateBpm != null) {
+            reason = `Steps tempo from ${Math.round(params.anchorBpm)} → ${Math.round(params.candidateBpm)} BPM`;
+        } else if (harmonicAnchor && harmonicCandidate && camelotKey) {
+            reason = `Harmonic bridge (${camelotKey})`;
+        } else if ((harmonicAnchor || harmonicCandidate) && (bpmMatchAnchor || bpmMatchCandidate)) {
+            reason = spec ? `Matches tempo & key · ${spec}` : "Matches tempo & key";
+        } else if (harmonicAnchor || harmonicCandidate) {
+            reason = camelotKey ? `Harmonic link (${camelotKey})` : "Harmonic crate bridge";
+        } else {
+            reason = spec ? `Tempo bridge · ${spec}` : "Tempo crate bridge";
+        }
+
+        midpointRanked.push({
+            fingerprint: fp,
+            rankScore,
+            sharedCrateCount: edge.sharedCrateCount,
+            weight: edge.weight,
+            suggestion: {
+                title: track.title,
+                artist: track.artist,
+                bpm,
+                camelotKey,
+                sharedCrateCount: edge.sharedCrateCount,
+                reason,
+            },
+        });
+    }
+
+    midpointRanked.sort(
+        (a, b) =>
+            b.rankScore - a.rankScore ||
+            b.sharedCrateCount - a.sharedCrateCount ||
+            b.weight - a.weight ||
+            a.suggestion.title.localeCompare(b.suggestion.title),
+    );
+
+    for (const item of midpointRanked) {
+        if (picked.length >= MAX_BRIDGE_SUGGESTIONS) break;
+        picked.push(item.suggestion);
+    }
+
+    return picked;
 }
 
 interface ParsedAnchorTrack {
@@ -1983,6 +2359,7 @@ interface ParsedAnchorTrack {
     suppliedBpm: number | null;
     suppliedCamelotKey: string | null;
     fingerprints: ReturnType<typeof buildQueryCandidateFingerprints> | null;
+    includeMixRadar: boolean;
 }
 
 function parseAnchorTrackInput(rawAnchorTrack: unknown): ParsedAnchorTrack | null {
@@ -2003,6 +2380,7 @@ function parseAnchorTrackInput(rawAnchorTrack: unknown): ParsedAnchorTrack | nul
             typeof obj.camelotKey === "string" ? obj.camelotKey : null,
         ) ??
         normalizeMusicalKeyToCamelot(typeof obj.key === "string" ? obj.key : null);
+    const includeMixRadar = obj.includeMixRadar === true;
 
     return {
         title,
@@ -2010,6 +2388,7 @@ function parseAnchorTrackInput(rawAnchorTrack: unknown): ParsedAnchorTrack | nul
         suppliedBpm,
         suppliedCamelotKey,
         fingerprints: title ? buildQueryCandidateFingerprints(artist, title) : null,
+        includeMixRadar,
     };
 }
 
@@ -2196,11 +2575,13 @@ export async function matchTracksAgainstLibrary(
     let resolvedAnchorBpm: number | null = null;
     let resolvedAnchorCamelotKey: string | null = null;
     const anchorCuratedCrateIds = new Set<string>();
+    const anchorFingerprints = new Set<string>();
 
     if (parsedAnchor) {
         let libraryAnchorBpm: number | null = null;
         let libraryAnchorCamelotKey: string | null = null;
         for (const row of anchorMatchedRows) {
+            anchorFingerprints.add(row.fingerprint);
             if (libraryAnchorBpm == null && typeof row.bpm === "number") {
                 libraryAnchorBpm = row.bpm;
             }
@@ -2217,7 +2598,15 @@ export async function matchTracksAgainstLibrary(
         resolvedAnchorCamelotKey = libraryAnchorCamelotKey ?? parsedAnchor.suppliedCamelotKey;
     }
 
+    const includeMixRadar = parsedAnchor?.includeMixRadar === true;
     const matches: Record<string, LibraryMatchEntryDTO> = {};
+    const farCandidatesForBridges: Array<{
+        queryId: string;
+        candidateFingerprints: Set<string>;
+        candidateBpm: number | null;
+        candidateCamelotKey: string | null;
+    }> = [];
+
     for (const query of queries) {
         const rows = queryMatches.get(query.id);
         if (!rows || rows.length === 0) {
@@ -2230,12 +2619,23 @@ export async function matchTracksAgainstLibrary(
                 crateNames: [],
                 ...(parsedAnchor
                     ? {
-                          mixFit: {
-                              bpmDelta: null,
-                              camelotCompatibility: "unknown" as const,
-                              sharedCrateCount: 0,
-                              score: null,
-                          },
+                          mixFit: includeMixRadar
+                              ? {
+                                    bpmDelta: null,
+                                    effectiveBpmDelta: null,
+                                    bpmPercentDelta: null,
+                                    bpmRelation: null,
+                                    camelotCompatibility: "unknown" as const,
+                                    sharedCrateCount: 0,
+                                    score: null,
+                                    isMixableNow: false,
+                                }
+                              : {
+                                    bpmDelta: null,
+                                    camelotCompatibility: "unknown" as const,
+                                    sharedCrateCount: 0,
+                                    score: null,
+                                },
                       }
                     : {}),
             };
@@ -2249,8 +2649,10 @@ export async function matchTracksAgainstLibrary(
         const curatedCrateNames = new Set<string>();
         const libraryCrateNames = new Set<string>();
         const candidateCuratedCrateIds = new Set<string>();
+        const candidateFingerprints = new Set<string>();
 
         for (const row of rows) {
+            candidateFingerprints.add(row.fingerprint);
             if (bpm == null && typeof row.bpm === "number") bpm = row.bpm;
             if (camelotKey == null && row.camelotKey) camelotKey = row.camelotKey;
             if (musicalKey == null && row.musicalKey) musicalKey = row.musicalKey;
@@ -2273,6 +2675,8 @@ export async function matchTracksAgainstLibrary(
             ...Array.from(libraryCrateNames).sort((a, b) => a.localeCompare(b)),
         ];
 
+        const resolvedCandidateCamelotKey = camelotKey ?? normalizeMusicalKeyToCamelot(musicalKey);
+
         let mixFit: MixFitDTO | undefined;
         if (parsedAnchor) {
             let sharedCrateCount = 0;
@@ -2281,13 +2685,32 @@ export async function matchTracksAgainstLibrary(
                     sharedCrateCount += 1;
                 }
             }
-            mixFit = computeMixFit({
+            const computedFit = computeMixFit({
                 anchorBpm: resolvedAnchorBpm,
                 anchorCamelotKey: resolvedAnchorCamelotKey,
                 candidateBpm: bpm,
-                candidateCamelotKey: camelotKey ?? normalizeMusicalKeyToCamelot(musicalKey),
+                candidateCamelotKey: resolvedCandidateCamelotKey,
                 sharedCrateCount,
+                includeMixRadar,
             });
+            if (includeMixRadar) {
+                mixFit = computedFit;
+                if (!computedFit.isMixableNow) {
+                    farCandidatesForBridges.push({
+                        queryId: query.id,
+                        candidateFingerprints,
+                        candidateBpm: bpm,
+                        candidateCamelotKey: resolvedCandidateCamelotKey,
+                    });
+                }
+            } else {
+                mixFit = {
+                    bpmDelta: computedFit.bpmDelta,
+                    camelotCompatibility: computedFit.camelotCompatibility,
+                    sharedCrateCount: computedFit.sharedCrateCount,
+                    score: computedFit.score,
+                };
+            }
         }
 
         matches[query.id] = {
@@ -2299,6 +2722,75 @@ export async function matchTracksAgainstLibrary(
             crateNames,
             ...(mixFit ? { mixFit } : {}),
         };
+    }
+
+    const anchorResolved =
+        parsedAnchor != null &&
+        (anchorFingerprints.size > 0 ||
+            resolvedAnchorBpm != null ||
+            resolvedAnchorCamelotKey != null);
+
+    if (includeMixRadar && anchorResolved && farCandidatesForBridges.length > 0) {
+        const relevantFingerprints = new Set<string>(anchorFingerprints);
+        for (const item of farCandidatesForBridges) {
+            for (const fp of item.candidateFingerprints) {
+                relevantFingerprints.add(fp);
+            }
+        }
+
+        if (relevantFingerprints.size > 0) {
+            const fpList = Array.from(relevantFingerprints);
+            const connectionRows = await TrackConnection.find({
+                userId: userObjectId,
+                $or: [
+                    { "trackA.fingerprint": { $in: fpList } },
+                    { "trackB.fingerprint": { $in: fpList } },
+                ],
+            })
+                .select("trackA trackB sharedCrateCount weight")
+                .sort({ sharedCrateCount: -1, weight: -1 })
+                .limit(BRIDGE_CONNECTION_QUERY_LIMIT)
+                .lean<TrackConnectionBridgeRow[]>();
+
+            if (connectionRows.length > 0) {
+                const neighborsByFp = new Map<string, Map<string, BridgeNeighborEdge>>();
+                for (const conn of connectionRows) {
+                    const fpA = conn.trackA.fingerprint;
+                    const fpB = conn.trackB.fingerprint;
+                    let edgesA = neighborsByFp.get(fpA);
+                    if (!edgesA) {
+                        edgesA = new Map();
+                        neighborsByFp.set(fpA, edgesA);
+                    }
+                    upsertNeighborEdge(edgesA, conn.trackB, conn.sharedCrateCount, conn.weight);
+
+                    let edgesB = neighborsByFp.get(fpB);
+                    if (!edgesB) {
+                        edgesB = new Map();
+                        neighborsByFp.set(fpB, edgesB);
+                    }
+                    upsertNeighborEdge(edgesB, conn.trackA, conn.sharedCrateCount, conn.weight);
+                }
+
+                for (const farCandidate of farCandidatesForBridges) {
+                    const suggestions = selectBridgeSuggestionsForCandidate({
+                        anchorFingerprints,
+                        candidateFingerprints: farCandidate.candidateFingerprints,
+                        anchorBpm: resolvedAnchorBpm,
+                        anchorCamelotKey: resolvedAnchorCamelotKey,
+                        candidateBpm: farCandidate.candidateBpm,
+                        candidateCamelotKey: farCandidate.candidateCamelotKey,
+                        neighborsByFp,
+                    });
+                    if (suggestions.length > 0) {
+                        const matchEntry = matches[farCandidate.queryId];
+                        if (matchEntry?.mixFit) {
+                            matchEntry.mixFit.bridgeSuggestions = suggestions;
+                        }
+                    }
+                }
+            }
+        }
     }
 
     return { hasLibrary: true, matches };

@@ -3,7 +3,13 @@ import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tansta
 
 import type { AnalyticsSong, AnalyticsTotals } from "@/api/analytics"
 import { apiClient } from "@/api/client"
-import type { AccountRole, ApiMessageResponse, Room, User } from "@/api/types"
+import type {
+  AccountRole,
+  ApiMessageResponse,
+  DoNotPlayList,
+  Room,
+  User,
+} from "@/api/types"
 import { syncFeatureFlagsSnapshot } from "@/lib/feature-flags"
 import { identifyPostHogUser, resetPostHogUser } from "@/lib/posthog"
 import { disconnectSocket } from "@/lib/socket"
@@ -75,6 +81,7 @@ export type UpdatePasswordInput = {
 export const userKeys = {
   all: ["users"] as const,
   me: () => [...userKeys.all, "me"] as const,
+  defaultDoNotPlay: () => [...userKeys.all, "do-not-play"] as const,
   activeRoom: (userId: string) =>
     [...userKeys.all, userId, "rooms", "active"] as const,
   userId: (username: string) => [...userKeys.all, username, "id"] as const,
@@ -200,6 +207,59 @@ type ToggleFeatureFlagResponse = {
   enabled: boolean
   message: string
   user: User
+}
+
+type DefaultDoNotPlayResponse = {
+  success: true
+  doNotPlay: DoNotPlayList
+}
+
+type UpdateDefaultDoNotPlayResponse = {
+  success: true
+  message: string
+  doNotPlay: DoNotPlayList
+}
+
+export async function getDefaultDoNotPlay() {
+  const { data } = await apiClient.get<DefaultDoNotPlayResponse>(
+    "/api/users/do-not-play"
+  )
+  return data
+}
+
+export async function updateDefaultDoNotPlay(doNotPlay: DoNotPlayList) {
+  const { data } = await apiClient.put<UpdateDefaultDoNotPlayResponse>(
+    "/api/users/do-not-play",
+    {
+      doNotPlay,
+      tracks: doNotPlay.tracks,
+      artists: doNotPlay.artists,
+    }
+  )
+  return data
+}
+
+export function useDefaultDoNotPlayQuery(options?: { enabled?: boolean }) {
+  return useQuery({
+    queryKey: userKeys.defaultDoNotPlay(),
+    queryFn: getDefaultDoNotPlay,
+    enabled: options?.enabled ?? true,
+  })
+}
+
+export function useUpdateDefaultDoNotPlayMutation() {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: updateDefaultDoNotPlay,
+    onSuccess: (data) => {
+      queryClient.setQueryData(userKeys.defaultDoNotPlay(), {
+        success: true,
+        doNotPlay: data.doNotPlay,
+      })
+      queryClient.invalidateQueries({ queryKey: userKeys.me() })
+    },
+  })
 }
 
 export async function toggleFeatureFlag(code: string) {

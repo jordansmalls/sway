@@ -5,6 +5,7 @@ import { apiClient } from "@/api/client"
 import { tracklistKeys } from "@/api/tracklists"
 import type {
   ApiMessageResponse,
+  DoNotPlayList,
   QueueRequest,
   RequestStatus,
   RequestTrack,
@@ -24,6 +25,12 @@ type UpdateRoomResponse = {
   success: true
   message: string
   updatedRoom: Room
+}
+
+type GoLiveRoomResponse = {
+  success: true
+  message: string
+  room: Room
 }
 
 type JoinRoomResponse = {
@@ -100,6 +107,13 @@ export type CreateRoomInput = {
   roomName: string
   roomDescription: string
   allowExplicit?: boolean
+  preEventMode?: boolean
+  scheduledAt?: string | null
+  crateOnlyMode?: boolean
+  acceptingRequests?: boolean
+  maxPendingPerGuest?: number
+  doNotPlay?: DoNotPlayList
+  useDefaultDoNotPlay?: boolean
 }
 
 export type UpdateRoomInput = {
@@ -107,6 +121,12 @@ export type UpdateRoomInput = {
   roomName?: string
   roomDescription?: string
   allowExplicit?: boolean
+  preEventMode?: boolean
+  scheduledAt?: string | null
+  crateOnlyMode?: boolean
+  acceptingRequests?: boolean
+  maxPendingPerGuest?: number
+  doNotPlay?: DoNotPlayList
 }
 
 export type JoinRoomInput = {
@@ -146,6 +166,13 @@ export async function updateRoom({
   const { data } = await apiClient.put<UpdateRoomResponse>(
     `/api/rooms/${encodeURIComponent(roomId)}`,
     input
+  )
+  return data
+}
+
+export async function goLiveRoom(roomId: string) {
+  const { data } = await apiClient.post<GoLiveRoomResponse>(
+    `/api/rooms/${encodeURIComponent(roomId)}/go-live`
   )
   return data
 }
@@ -245,6 +272,27 @@ export function useUpdateRoomMutation() {
         message: data.message,
         roomDetails: data.updatedRoom,
       })
+      queryClient.invalidateQueries({ queryKey: analyticsKeys.all })
+      queryClient.invalidateQueries({ queryKey: roomKeys.all })
+      queryClient.invalidateQueries({ queryKey: userKeys.all })
+      queryClient.invalidateQueries({ queryKey: tracklistKeys.rooms() })
+    },
+  })
+}
+
+export function useGoLiveRoomMutation() {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: goLiveRoom,
+    onSuccess: (data) => {
+      if (data.room?.roomCode) {
+        queryClient.setQueryData(roomKeys.detail(data.room.roomCode), {
+          success: true,
+          message: data.message,
+          roomDetails: data.room,
+        })
+      }
       queryClient.invalidateQueries({ queryKey: analyticsKeys.all })
       queryClient.invalidateQueries({ queryKey: roomKeys.all })
       queryClient.invalidateQueries({ queryKey: userKeys.all })

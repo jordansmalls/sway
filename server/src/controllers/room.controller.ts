@@ -28,6 +28,12 @@ import {
 import { clearRoomPresence, getLiveGuestCount } from "../services/room-presence";
 import { clearBoothPresence } from "../services/booth-presence";
 import { getRoomViewerRole } from "../services/room-access";
+import {
+    mergeDoNotPlayLists,
+    sanitizeDoNotPlayInput,
+    serializeDoNotPlay,
+    type SerializedDoNotPlayList,
+} from "../services/room-guardrails";
 import { hasModeratorsFlag } from "../middlewares/feature-flag.middleware";
 import { trackEvent } from "../config/logger";
 import type { NextFunction, Request as ExpressRequest, Response } from "express";
@@ -70,7 +76,9 @@ export const fetchActiveRoomSummary = async (req: ExpressRequest, res: Response)
             roomCreator: req.user!._id,
             active: true,
         })
-            .select("roomName roomDescription roomCode roomCreator active allowExplicit acceptingRequests maxPendingPerGuest uniqueGuests peakConcurrentGuests scheduledAt createdAt updatedAt")
+            .select(
+                "roomName roomDescription roomCode roomCreator active allowExplicit acceptingRequests maxPendingPerGuest preEventMode crateOnlyMode doNotPlay uniqueGuests peakConcurrentGuests scheduledAt createdAt updatedAt",
+            )
             .lean();
 
         if (!activeRoom) {
@@ -116,6 +124,10 @@ export const fetchActiveRoomSummary = async (req: ExpressRequest, res: Response)
                 allowExplicit: activeRoom.allowExplicit ?? true,
                 acceptingRequests: activeRoom.acceptingRequests ?? true,
                 maxPendingPerGuest: activeRoom.maxPendingPerGuest ?? DEFAULT_MAX_PENDING_PER_GUEST,
+                preEventMode: Boolean(activeRoom.preEventMode),
+                scheduledAt: activeRoom.scheduledAt ?? null,
+                crateOnlyMode: Boolean(activeRoom.crateOnlyMode),
+                doNotPlay: serializeDoNotPlay(activeRoom.doNotPlay),
                 liveGuests,
                 uniqueGuests: Math.max(activeRoom.uniqueGuests ?? 0, liveGuests),
                 peakConcurrentGuests: Math.max(activeRoom.peakConcurrentGuests ?? 0, liveGuests),
@@ -151,6 +163,40 @@ const invalidAllowExplicit = (res: Response) =>
         message: "The explicit songs setting must be on or off.",
     });
 
+function parseScheduledAtInput(
+    raw: unknown,
+): { provided: false } | { provided: true; value: Date | null } | { error: string } {
+    if (raw === undefined) {
+        return { provided: false };
+    }
+    if (raw === null || raw === "") {
+        return { provided: true, value: null };
+    }
+    if (typeof raw !== "string") {
+        return { error: "Scheduled date must be a valid ISO date string or null." };
+    }
+    const parsed = new Date(raw.trim());
+    if (Number.isNaN(parsed.getTime())) {
+        return { error: "Scheduled date must be a valid ISO date string or null." };
+    }
+    return { provided: true, value: parsed };
+}
+
+function serializeRoomPayload(room: { toObject(): Record<string, unknown> }) {
+    const raw = room.toObject();
+    return {
+        ...raw,
+        allowExplicit: typeof raw.allowExplicit === "boolean" ? raw.allowExplicit : true,
+        acceptingRequests: typeof raw.acceptingRequests === "boolean" ? raw.acceptingRequests : true,
+        maxPendingPerGuest:
+            typeof raw.maxPendingPerGuest === "number" ? raw.maxPendingPerGuest : DEFAULT_MAX_PENDING_PER_GUEST,
+        preEventMode: Boolean(raw.preEventMode),
+        scheduledAt: raw.scheduledAt ?? null,
+        crateOnlyMode: Boolean(raw.crateOnlyMode),
+        doNotPlay: serializeDoNotPlay(raw.doNotPlay),
+    };
+}
+
 /**
  * @desc    Create a Room
  * @route   POST /api/rooms
@@ -158,7 +204,18 @@ const invalidAllowExplicit = (res: Response) =>
  */
 
 export const createRoom = async (req: ExpressRequest, res: Response) => {
-    const { roomName, roomDescription, allowExplicit } = req.body ?? {};
+    const {
+        roomName,
+        roomDescription,
+        allowExplicit,
+        preEventMode,
+        scheduledAt,
+        crateOnlyMode,
+        acceptingRequests,
+        maxPendingPerGuest,
+        doNotPlay,
+        useDefaultDoNotPlay,
+    } = req.body ?? {};
 
     try {
         if (hasModeratorsFlag(req.user) && req.user!.accountRole === "moderator") {
@@ -185,6 +242,84 @@ export const createRoom = async (req: ExpressRequest, res: Response) => {
 
         if (allowExplicit !== undefined && typeof allowExplicit !== "boolean") {
             return invalidAllowExplicit(res);
+        }
+
+        if (preEventMode !== undefined && typeof preEventMode !== "boolean") {
+            return res.status(400).json({
+                success: false,
+                error: "Invalid Credentials: preEventMode must be a boolean",
+                message: "Pre-event mode must be on or off.",
+            });
+        }
+
+        if (crateOnlyMode !== undefined && typeof crateOnlyMode !== "boolean") {
+            return res.status(400).json({
+                success: false,
+                error: "Invalid Credentials: crateOnlyMode must be a boolean",
+                message: "Crate-only mode must be on or off.",
+            });
+        }
+
+        if (acceptingRequests !== undefined && typeof acceptingRequests !== "boolean") {
+            return res.status(400).json({
+                success: false,
+                error: "Invalid Credentials: acceptingRequests must be a boolean",
+                message: "The accepting requests setting must be on or off.",
+            });
+        }
+
+        if (
+            maxPendingPerGuest !== undefined &&
+            (typeof maxPendingPerGuest !== "number" ||
+                !Number.isInteger(maxPendingPerGuest) ||
+                maxPendingPerGuest < 1 ||
+                maxPendingPerGuest > 50)
+        ) {
+            return res.status(400).json({
+                success: false,
+                error: "Invalid Credentials: maxPendingPerGuest must be an integer between 1 and 50",
+                message: "Max pending requests per guest must be a whole number between 1 and 50.",
+            });
+        }
+
+        if (useDefaultDoNotPlay !== undefined && typeof useDefaultDoNotPlay !== "boolean") {
+            return res.status(400).json({
+                success: false,
+                error: "Invalid Credentials: useDefaultDoNotPlay must be a boolean",
+                message: "useDefaultDoNotPlay must be true or false.",
+            });
+        }
+
+        const parsedScheduledAt = parseScheduledAtInput(scheduledAt);
+        if ("error" in parsedScheduledAt) {
+            return res.status(400).json({
+                success: false,
+                error: "Invalid Credentials: invalid scheduledAt",
+                message: parsedScheduledAt.error,
+            });
+        }
+
+        let explicitDoNotPlay: SerializedDoNotPlayList | undefined;
+        if (doNotPlay !== undefined) {
+            const parsedDoNotPlay = sanitizeDoNotPlayInput(doNotPlay);
+            if ("error" in parsedDoNotPlay) {
+                return res.status(400).json({
+                    success: false,
+                    error: "Invalid Credentials: invalid doNotPlay",
+                    message: parsedDoNotPlay.error,
+                });
+            }
+            explicitDoNotPlay = parsedDoNotPlay.value;
+        }
+
+        let resolvedDoNotPlay: SerializedDoNotPlayList = { tracks: [], artists: [] };
+        if (useDefaultDoNotPlay === true) {
+            const userDefault = serializeDoNotPlay(req.user!.defaultDoNotPlay);
+            resolvedDoNotPlay = explicitDoNotPlay
+                ? mergeDoNotPlayLists(userDefault, explicitDoNotPlay)
+                : userDefault;
+        } else if (explicitDoNotPlay) {
+            resolvedDoNotPlay = explicitDoNotPlay;
         }
 
         const roomAllowance = await checkRoomCreationAllowance(req.user!._id);
@@ -228,6 +363,12 @@ export const createRoom = async (req: ExpressRequest, res: Response) => {
                     roomCreator: req.user!._id,
                     active: true,
                     allowExplicit,
+                    ...(preEventMode !== undefined ? { preEventMode } : {}),
+                    ...(parsedScheduledAt.provided ? { scheduledAt: parsedScheduledAt.value } : {}),
+                    ...(crateOnlyMode !== undefined ? { crateOnlyMode } : {}),
+                    ...(acceptingRequests !== undefined ? { acceptingRequests } : {}),
+                    ...(maxPendingPerGuest !== undefined ? { maxPendingPerGuest } : {}),
+                    doNotPlay: resolvedDoNotPlay,
                 });
                 break;
             } catch (err) {
@@ -259,14 +400,18 @@ export const createRoom = async (req: ExpressRequest, res: Response) => {
         });
         trackEvent(
             "room_created",
-            { allowExplicit: newRoom.allowExplicit },
+            {
+                allowExplicit: newRoom.allowExplicit,
+                preEventMode: Boolean(newRoom.preEventMode),
+                crateOnlyMode: Boolean(newRoom.crateOnlyMode),
+            },
             { roomId: String(newRoom._id) },
         );
 
         return res.status(201).json({
             success: true,
             message: `Success! ${newRoom.roomName} has been created and is now active.`,
-            newRoom,
+            newRoom: serializeRoomPayload(newRoom),
         });
     } catch (err) {
         if (isActiveRoomConflict(err)) {
@@ -290,11 +435,21 @@ export const createRoom = async (req: ExpressRequest, res: Response) => {
  * @desc    Update Room Details
  * @route   PUT /api/rooms/:roomId
  * @access  PRIVATE
- * @feats   Update room name, room description, and the explicit songs setting
+ * @feats   Update room name, room description, explicit songs setting, and guardrails
  */
 
 export const updateRoom = async (req: ExpressRequest<{ roomId: string }>, res: Response) => {
-    const { roomName, roomDescription, allowExplicit, acceptingRequests, maxPendingPerGuest } = req.body ?? {};
+    const {
+        roomName,
+        roomDescription,
+        allowExplicit,
+        acceptingRequests,
+        maxPendingPerGuest,
+        preEventMode,
+        scheduledAt,
+        crateOnlyMode,
+        doNotPlay,
+    } = req.body ?? {};
     const userId = req.user!._id;
     const { roomId } = req.params;
 
@@ -350,6 +505,44 @@ export const updateRoom = async (req: ExpressRequest<{ roomId: string }>, res: R
             });
         }
 
+        if (preEventMode !== undefined && typeof preEventMode !== "boolean") {
+            return res.status(400).json({
+                success: false,
+                error: "Invalid Credentials: preEventMode must be a boolean",
+                message: "Pre-event mode must be on or off.",
+            });
+        }
+
+        if (crateOnlyMode !== undefined && typeof crateOnlyMode !== "boolean") {
+            return res.status(400).json({
+                success: false,
+                error: "Invalid Credentials: crateOnlyMode must be a boolean",
+                message: "Crate-only mode must be on or off.",
+            });
+        }
+
+        const parsedScheduledAt = parseScheduledAtInput(scheduledAt);
+        if ("error" in parsedScheduledAt) {
+            return res.status(400).json({
+                success: false,
+                error: "Invalid Credentials: invalid scheduledAt",
+                message: parsedScheduledAt.error,
+            });
+        }
+
+        let sanitizedDoNotPlay: SerializedDoNotPlayList | undefined;
+        if (doNotPlay !== undefined) {
+            const parsedDoNotPlay = sanitizeDoNotPlayInput(doNotPlay);
+            if ("error" in parsedDoNotPlay) {
+                return res.status(400).json({
+                    success: false,
+                    error: "Invalid Credentials: invalid doNotPlay",
+                    message: parsedDoNotPlay.error,
+                });
+            }
+            sanitizedDoNotPlay = parsedDoNotPlay.value;
+        }
+
         // Find room and validate authorization
         const room = await Room.findById(roomId).select("-roomQr");
 
@@ -376,18 +569,32 @@ export const updateRoom = async (req: ExpressRequest<{ roomId: string }>, res: R
             allowExplicit?: boolean;
             acceptingRequests?: boolean;
             maxPendingPerGuest?: number;
+            preEventMode?: boolean;
+            scheduledAt?: Date | null;
+            crateOnlyMode?: boolean;
+            doNotPlay?: SerializedDoNotPlayList;
         } = {};
         if (roomName !== undefined) update.roomName = roomName;
         if (roomDescription !== undefined) update.roomDescription = roomDescription;
         if (allowExplicit !== undefined) update.allowExplicit = allowExplicit;
         if (acceptingRequests !== undefined) update.acceptingRequests = acceptingRequests;
         if (maxPendingPerGuest !== undefined) update.maxPendingPerGuest = maxPendingPerGuest;
+        if (preEventMode !== undefined) update.preEventMode = preEventMode;
+        if (parsedScheduledAt.provided) update.scheduledAt = parsedScheduledAt.value;
+        if (crateOnlyMode !== undefined) update.crateOnlyMode = crateOnlyMode;
+        if (sanitizedDoNotPlay !== undefined) update.doNotPlay = sanitizedDoNotPlay;
 
         const canonicalRoomId = String(room._id);
-        const write = () => Room.findByIdAndUpdate(room._id, update, { new: true, runValidators: true }).select("-roomQr");
+        const write = () => Room.findByIdAndUpdate(room._id, update, { returnDocument: "after", runValidators: true }).select("-roomQr");
         // Wait for in-flight admissions, so no request checked against the old settings is written after this saves.
         const needsQueueLock =
-            allowExplicit !== undefined || acceptingRequests !== undefined || maxPendingPerGuest !== undefined;
+            allowExplicit !== undefined ||
+            acceptingRequests !== undefined ||
+            maxPendingPerGuest !== undefined ||
+            preEventMode !== undefined ||
+            parsedScheduledAt.provided ||
+            crateOnlyMode !== undefined ||
+            sanitizedDoNotPlay !== undefined;
         const updatedRoom = needsQueueLock ? await withQueueAdmission(canonicalRoomId, write) : await write();
 
         if (!updatedRoom) {
@@ -398,6 +605,10 @@ export const updateRoom = async (req: ExpressRequest<{ roomId: string }>, res: R
             });
         }
 
+        const serializedUpdatedRoom = serializeRoomPayload(updatedRoom);
+        const hasDoNotPlay =
+            serializedUpdatedRoom.doNotPlay.tracks.length > 0 ||
+            serializedUpdatedRoom.doNotPlay.artists.length > 0;
 
         try {
             // emit the live event update to all connected clients in the room
@@ -411,6 +622,18 @@ export const updateRoom = async (req: ExpressRequest<{ roomId: string }>, res: R
                 ...(maxPendingPerGuest !== undefined || updatedRoom.maxPendingPerGuest !== DEFAULT_MAX_PENDING_PER_GUEST
                     ? { maxPendingPerGuest: updatedRoom.maxPendingPerGuest }
                     : {}),
+                ...(preEventMode !== undefined || serializedUpdatedRoom.preEventMode === true
+                    ? { preEventMode: serializedUpdatedRoom.preEventMode }
+                    : {}),
+                ...(parsedScheduledAt.provided || serializedUpdatedRoom.scheduledAt !== null
+                    ? { scheduledAt: serializedUpdatedRoom.scheduledAt as Date | null }
+                    : {}),
+                ...(crateOnlyMode !== undefined || serializedUpdatedRoom.crateOnlyMode === true
+                    ? { crateOnlyMode: serializedUpdatedRoom.crateOnlyMode }
+                    : {}),
+                ...(sanitizedDoNotPlay !== undefined || hasDoNotPlay
+                    ? { doNotPlay: serializedUpdatedRoom.doNotPlay }
+                    : {}),
             });
         } catch (err) {
             req.log.error({ err }, "There was an error: Failed to emit room updated event");
@@ -419,7 +642,7 @@ export const updateRoom = async (req: ExpressRequest<{ roomId: string }>, res: R
         return res.status(200).json({
             success: true,
             message: "Room updated successfully.",
-            updatedRoom,
+            updatedRoom: serializedUpdatedRoom,
         });
     } catch (err) {
         req.log.error({ err }, "There was an error attempting to update the details of a room");
@@ -427,6 +650,119 @@ export const updateRoom = async (req: ExpressRequest<{ roomId: string }>, res: R
             success: false,
             error: "Internal Server Error",
             message: "We're having trouble, please try again.",
+        });
+    }
+};
+
+/**
+ * @desc    Transition a pre-event room to live mode
+ * @route   POST /api/rooms/:roomId/go-live
+ * @access  PRIVATE (owner only)
+ */
+export const goLive = async (req: ExpressRequest<{ roomId: string }>, res: Response) => {
+    const { roomId } = req.params;
+    const userId = req.user!._id;
+
+    try {
+        if (!mongoose.Types.ObjectId.isValid(roomId)) {
+            return res.status(400).json({
+                success: false,
+                error: "Invalid Credentials: invalid room id",
+                message: "Oops! Invalid room ID.",
+            });
+        }
+
+        const existingRoom = await Room.findById(roomId).select("roomCreator active").lean();
+        if (!existingRoom) {
+            return res.status(404).json({
+                success: false,
+                error: "Resource not found",
+                message: "Room not found.",
+            });
+        }
+
+        if (existingRoom.roomCreator.toString() !== userId.toString()) {
+            return res.status(403).json({
+                success: false,
+                error: "Forbidden: not authorized",
+                message: "Only the room owner can take this room live.",
+            });
+        }
+
+        if (!existingRoom.active) {
+            return res.status(409).json({
+                success: false,
+                code: "ROOM_ENDED",
+                error: "Conflict - room has ended",
+                message: "This room has ended.",
+            });
+        }
+
+        const canonicalRoomId = String(existingRoom._id);
+        res.locals.roomId = canonicalRoomId;
+
+        const outcome = await withQueueAdmission(canonicalRoomId, async () => {
+            const latestRoom = await Room.findById(existingRoom._id).select("active").lean();
+            if (!latestRoom) return { status: 404 as const };
+            if (!latestRoom.active) return { status: 409 as const };
+
+            const updatedRoom = await Room.findByIdAndUpdate(
+                existingRoom._id,
+                { preEventMode: false },
+                { returnDocument: "after", runValidators: true },
+            ).select("-roomQr");
+
+            if (!updatedRoom) return { status: 404 as const };
+            return { status: 200 as const, updatedRoom };
+        });
+
+        if (outcome.status === 404) {
+            return res.status(404).json({
+                success: false,
+                error: "Resource not found",
+                message: "Room not found.",
+            });
+        }
+        if (outcome.status === 409) {
+            return res.status(409).json({
+                success: false,
+                code: "ROOM_ENDED",
+                error: "Conflict - room has ended",
+                message: "This room has ended.",
+            });
+        }
+
+        const serializedRoom = serializeRoomPayload(outcome.updatedRoom);
+
+        try {
+            emitRoomUpdated(canonicalRoomId, {
+                roomName: outcome.updatedRoom.roomName,
+                roomDescription: outcome.updatedRoom.roomDescription,
+                allowExplicit: outcome.updatedRoom.allowExplicit,
+                acceptingRequests: serializedRoom.acceptingRequests,
+                maxPendingPerGuest: serializedRoom.maxPendingPerGuest,
+                preEventMode: false,
+                scheduledAt: serializedRoom.scheduledAt as Date | null,
+                crateOnlyMode: serializedRoom.crateOnlyMode,
+                doNotPlay: serializedRoom.doNotPlay,
+            });
+        } catch (err) {
+            req.log.error({ err }, "There was an error: Failed to emit room updated event on go-live");
+        }
+
+        trackEvent("room_went_live", undefined, { roomId: canonicalRoomId });
+
+        return res.status(200).json({
+            success: true,
+            message: "Room is now live!",
+            room: serializedRoom,
+        });
+    } catch (err) {
+        req.log.error({ err }, "There was an error transitioning room to live mode");
+        return res.status(500).json({
+            success: false,
+            error: "Internal Server Error",
+            message: "We're having trouble taking your room live, please try again.",
         });
     }
 };
@@ -483,6 +819,10 @@ export const joinRoom = async (req: ExpressRequest, res: Response) => {
             allowExplicit: room.allowExplicit,
             acceptingRequests: room.acceptingRequests ?? true,
             maxPendingPerGuest: room.maxPendingPerGuest ?? DEFAULT_MAX_PENDING_PER_GUEST,
+            preEventMode: Boolean(room.preEventMode),
+            scheduledAt: room.scheduledAt ?? null,
+            crateOnlyMode: Boolean(room.crateOnlyMode),
+            doNotPlay: serializeDoNotPlay(room.doNotPlay),
             liveGuests: getLiveGuestCount(String(room._id)),
             createdAt: room.createdAt,
         };
@@ -702,6 +1042,10 @@ export const fetchRoomDetails = async (req: ExpressRequest<{ roomCode: string }>
                 allowExplicit: room.allowExplicit,
                 acceptingRequests: room.acceptingRequests ?? true,
                 maxPendingPerGuest: room.maxPendingPerGuest ?? DEFAULT_MAX_PENDING_PER_GUEST,
+                preEventMode: Boolean(room.preEventMode),
+                scheduledAt: room.scheduledAt ?? null,
+                crateOnlyMode: Boolean(room.crateOnlyMode),
+                doNotPlay: serializeDoNotPlay(room.doNotPlay),
                 liveGuests,
                 uniqueGuests: Math.max(room.uniqueGuests ?? 0, liveGuests),
                 peakConcurrentGuests: Math.max(room.peakConcurrentGuests ?? 0, liveGuests),
@@ -1017,6 +1361,10 @@ export const fetchRoomDisplay = async (req: ExpressRequest<{ roomCode: string }>
                 allowExplicit: room.allowExplicit ?? true,
                 acceptingRequests: room.acceptingRequests ?? true,
                 maxPendingPerGuest: room.maxPendingPerGuest ?? DEFAULT_MAX_PENDING_PER_GUEST,
+                preEventMode: Boolean(room.preEventMode),
+                scheduledAt: room.scheduledAt ?? null,
+                crateOnlyMode: Boolean(room.crateOnlyMode),
+                doNotPlay: serializeDoNotPlay(room.doNotPlay),
                 endedAt: room.endedAt ?? null,
                 djUsername: dj?.username ?? null,
                 liveGuests,

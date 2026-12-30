@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import axios from 'axios';
 import { useDemoSession } from '@/components/demo/demo-context';
 import { Button } from '@/components/ui/button';
 import { PulsatingButton } from '@/registry/magicui/pulsating-button';
@@ -20,6 +21,8 @@ import { SpinnerButton } from '../buttons/spinner-button';
 import { ExplicitBadge } from '../rooms/explicit-badge';
 import SpotifySearch, { type SpotifySearchTrack } from '../rooms/spotify-search';
 import { getApiErrorMessage } from '@/api/client';
+import type { DoNotPlayList } from '@/api/types';
+import { isSpotifyTrackBlockedByDoNotPlay } from '@/lib/room-guardrails';
 import {
   createRequestTrackFromSpotifyTrack,
   useCreateRequestMutation,
@@ -32,15 +35,54 @@ interface RequestDialogProps {
   triggerIcon?: React.ReactNode;
   pulsating?: boolean;
   allowExplicit?: boolean;
+  doNotPlay?: DoNotPlayList | null;
+  disabled?: boolean;
+  crateOnlyMode?: boolean;
 }
 
-const RequestDialog = ({ roomId, triggerText, classes, triggerIcon, pulsating = false, allowExplicit = true }: RequestDialogProps) => {
+const GUARDRAIL_ERROR_COPY: Record<string, { title: string; fallback: string }> = {
+  TRACK_BLOCKED: {
+    title: 'Song not available',
+    fallback: 'This song is not available for this event.',
+  },
+  CRATE_ONLY_BLOCKED: {
+    title: 'Not in DJ crate',
+    fallback: "This room only accepts songs from the DJ's library.",
+  },
+  REQUESTS_PAUSED: {
+    title: 'Requests are paused',
+    fallback: 'Requests are currently paused by the DJ.',
+  },
+};
+
+const RequestDialog = ({
+  roomId,
+  triggerText,
+  classes,
+  triggerIcon,
+  pulsating = false,
+  allowExplicit = true,
+  doNotPlay,
+  disabled = false,
+  crateOnlyMode = false,
+}: RequestDialogProps) => {
   const [selectedTrack, setSelectedTrack] = useState<SpotifySearchTrack | null>(null);
   const demo = useDemoSession();
   const [requestedBy, setRequestedBy] = useState('');
   const [isOpen, setIsOpen] = useState(false);
   const createRequestMutation = useCreateRequestMutation();
-  const selectedTrackBlocked = Boolean(selectedTrack && !allowExplicit && selectedTrack.explicit === true);
+
+  const selectedTrackBlockReason: 'explicit' | 'do_not_play' | null = !selectedTrack
+    ? null
+    : !allowExplicit && selectedTrack.explicit === true
+      ? 'explicit'
+      : isSpotifyTrackBlockedByDoNotPlay(
+            { id: selectedTrack.id, name: selectedTrack.name, artists: selectedTrack.artist },
+            doNotPlay
+          )
+        ? 'do_not_play'
+        : null;
+  const selectedTrackBlocked = selectedTrackBlockReason !== null;
 
   const handleTrackSelect = (track: SpotifySearchTrack) => {
     setSelectedTrack(track);
@@ -54,7 +96,7 @@ const RequestDialog = ({ roomId, triggerText, classes, triggerIcon, pulsating = 
       })
       return;
     }
-    if (selectedTrackBlocked) return;
+    if (selectedTrackBlocked || disabled) return;
 
     try {
       const { alreadyQueued } = await createRequestMutation.mutateAsync({
@@ -72,9 +114,16 @@ const RequestDialog = ({ roomId, triggerText, classes, triggerIcon, pulsating = 
           : `${selectedTrack.name} by ${selectedTrack.artist} has been added to the queue.`,
       });
     } catch (error) {
-      toast.error("Oops! Your request couldn't be processed.", {
-        flaggedTitle: "Couldn't send request",
-        description: getApiErrorMessage(error, 'Please try again in a moment.'),
+      const errorCode = axios.isAxiosError<{ code?: string }>(error)
+        ? error.response?.data?.code
+        : undefined;
+      const guardrailCopy = errorCode ? GUARDRAIL_ERROR_COPY[errorCode] : undefined;
+      toast.error(guardrailCopy?.title ?? "Oops! Your request couldn't be processed.", {
+        flaggedTitle: guardrailCopy?.title ?? "Couldn't send request",
+        description: getApiErrorMessage(
+          error,
+          guardrailCopy?.fallback ?? 'Please try again in a moment.'
+        ),
       });
     }
   };
@@ -87,6 +136,7 @@ const RequestDialog = ({ roomId, triggerText, classes, triggerIcon, pulsating = 
 
   // Reset state when dialog closes
   const handleOpenChange = (open: boolean) => {
+    if (open && disabled) return;
     setIsOpen(open);
     if (!open) {
       setSelectedTrack(null);
@@ -97,13 +147,13 @@ const RequestDialog = ({ roomId, triggerText, classes, triggerIcon, pulsating = 
   return (
     <Dialog open={isOpen} onOpenChange={handleOpenChange}>
       <DialogTrigger asChild>
-        {pulsating ? (
+        {pulsating && !disabled ? (
           <PulsatingButton variant="ripple" distance="10px" className={cn(classes)}>
             {triggerIcon}
             {triggerText}
           </PulsatingButton>
         ) : (
-        <Button variant="default" className={cn(classes)}>
+        <Button variant="default" disabled={disabled} className={cn(classes)}>
           {triggerIcon}
           {triggerText}
         </Button>
@@ -114,12 +164,24 @@ const RequestDialog = ({ roomId, triggerText, classes, triggerIcon, pulsating = 
           <DialogHeader>
             <DialogTitle>Request a Track</DialogTitle>
             <DialogDescription>
-              {demo ? "Search Spotify and add a song to your private demo queue. No Spotify login needed." : "Search Spotify's catalog and request a song. Add your name if you'd like the DJ to know it's from you."}
+              {demo
+                ? "Search Spotify and add a song to your private demo queue. No Spotify login needed."
+                : "Search Spotify's catalog and request a song. Add your name if you'd like the DJ to know it's from you."}
             </DialogDescription>
           </DialogHeader>
           <div className="grid gap-4 py-4">
+            {crateOnlyMode && (
+              <p className="rounded-md border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+                Crate-only mode is on — songs must be in the DJ&apos;s library.
+              </p>
+            )}
             <div className="grid gap-3">
-              <SpotifySearch onTrackSelect={handleTrackSelect} allowExplicit={allowExplicit} roomId={roomId} />
+              <SpotifySearch
+                onTrackSelect={handleTrackSelect}
+                allowExplicit={allowExplicit}
+                doNotPlay={doNotPlay}
+                roomId={roomId}
+              />
               {selectedTrack && (
                 <div className="flex items-center gap-3 rounded-lg bg-muted/50 p-3 ring-1 ring-foreground/10">
                   <img
@@ -139,7 +201,9 @@ const RequestDialog = ({ roomId, triggerText, classes, triggerIcon, pulsating = 
                     </div>
                     {selectedTrackBlocked && (
                       <div className="text-xs text-destructive">
-                        Not allowed in this room
+                        {selectedTrackBlockReason === 'do_not_play'
+                          ? 'Not available for this event'
+                          : 'Not allowed in this room'}
                       </div>
                     )}
                   </div>
@@ -175,7 +239,12 @@ const RequestDialog = ({ roomId, triggerText, classes, triggerIcon, pulsating = 
               loadingText="Sending..."
               variant="default"
               className="transition ease-in"
-              disabled={!selectedTrack || selectedTrackBlocked || createRequestMutation.isPending}
+              disabled={
+                disabled ||
+                !selectedTrack ||
+                selectedTrackBlocked ||
+                createRequestMutation.isPending
+              }
             >
               Send Request
             </SpinnerButton>

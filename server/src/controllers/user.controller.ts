@@ -21,6 +21,8 @@ import Request from "../models/request.model";
 import { clearRoomPresence } from "../services/room-presence";
 import { clearBoothPresence } from "../services/booth-presence";
 import { invalidateLibraryTrendsCache } from "../services/library-import.service";
+import { DEFAULT_MAX_PENDING_PER_GUEST } from "../services/guest-votes";
+import { sanitizeDoNotPlayInput, serializeDoNotPlay } from "../services/room-guardrails";
 import { clearAuthToken } from "../utils/generate.jwt";
 import { userHasActiveRoom } from "../utils/user.has.active.room";
 import { isDuplicateKeyError } from "../utils/is.duplicate.key.error";
@@ -384,6 +386,7 @@ export const getUserProfile = async (req: ExpressRequest, res: Response) => {
                 hasUsername: user.hasUsername,
                 accountRole: user.accountRole ?? "dj",
                 featureFlags: serializeFeatureFlags(user),
+                defaultDoNotPlay: serializeDoNotPlay(user.defaultDoNotPlay),
                 createdAt: user.createdAt,
                 updatedAt: user.updatedAt,
             },
@@ -394,6 +397,62 @@ export const getUserProfile = async (req: ExpressRequest, res: Response) => {
             success: false,
             error: "Internal Server Error",
             message: "We're having trouble, please try again.",
+        });
+    }
+};
+
+/**
+ * @desc    Fetch the authenticated DJ's reusable default Do Not Play list
+ * @route   GET /api/users/do-not-play
+ * @access  PRIVATE
+ */
+export const getDefaultDoNotPlay = async (req: ExpressRequest, res: Response) => {
+    try {
+        return res.status(200).json({
+            success: true,
+            doNotPlay: serializeDoNotPlay(req.user!.defaultDoNotPlay),
+        });
+    } catch (err) {
+        req.log.error({ err }, "There was an error fetching the user's default Do Not Play list");
+        return res.status(500).json({
+            success: false,
+            error: "Internal Server Error",
+            message: "We're having trouble loading your Do Not Play list, please try again.",
+        });
+    }
+};
+
+/**
+ * @desc    Update the authenticated DJ's reusable default Do Not Play list
+ * @route   PUT /api/users/do-not-play
+ * @access  PRIVATE
+ */
+export const updateDefaultDoNotPlay = async (req: ExpressRequest, res: Response) => {
+    try {
+        const parsed = sanitizeDoNotPlayInput(req.body);
+        if ("error" in parsed) {
+            return res.status(400).json({
+                success: false,
+                error: "Invalid Credentials: invalid doNotPlay",
+                message: parsed.error,
+            });
+        }
+
+        const user = req.user!;
+        user.set("defaultDoNotPlay", parsed.value);
+        const updatedUser = await user.save();
+
+        return res.status(200).json({
+            success: true,
+            message: "Default Do Not Play list updated.",
+            doNotPlay: serializeDoNotPlay(updatedUser.defaultDoNotPlay),
+        });
+    } catch (err) {
+        req.log.error({ err }, "There was an error updating the user's default Do Not Play list");
+        return res.status(500).json({
+            success: false,
+            error: "Internal Server Error",
+            message: "We're having trouble saving your Do Not Play list, please try again.",
         });
     }
 };
@@ -640,9 +699,19 @@ export const fetchUserActiveRoom = async (req: ExpressRequest, res: Response) =>
             });
         }
 
+        const activeRoomObj = activeRoom.toObject();
         return res.status(200).json({
             success: true,
-            activeRoom,
+            activeRoom: {
+                ...activeRoomObj,
+                allowExplicit: activeRoomObj.allowExplicit ?? true,
+                acceptingRequests: activeRoomObj.acceptingRequests ?? true,
+                maxPendingPerGuest: activeRoomObj.maxPendingPerGuest ?? DEFAULT_MAX_PENDING_PER_GUEST,
+                preEventMode: Boolean(activeRoomObj.preEventMode),
+                scheduledAt: activeRoomObj.scheduledAt ?? null,
+                crateOnlyMode: Boolean(activeRoomObj.crateOnlyMode),
+                doNotPlay: serializeDoNotPlay(activeRoomObj.doNotPlay),
+            },
         });
     } catch (err) {
         req.log.error({ err }, "There was an error fetching a user's active room");

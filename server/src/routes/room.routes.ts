@@ -5,6 +5,7 @@ import { requireModeratorsFlag } from "../middlewares/feature-flag.middleware";
 import {
     createRoom,
     updateRoom,
+    goLive,
     joinRoom,
     endRoom,
     deleteRoom,
@@ -132,6 +133,13 @@ router.post("/:roomId/messages", protect, requireModeratorsFlag, djLimiter, send
  * @access  PRIVATE (host or accepted moderator)
  */
 router.post("/:roomId/purge-explicit", protect, djLimiter, purgeExplicitRequests);
+
+/**
+ * @desc    Transition a pre-event room to live mode
+ * @route   POST /api/rooms/:roomId/go-live
+ * @access  PRIVATE (owner only)
+ */
+router.post("/:roomId/go-live", protect, djLimiter, goLive);
 
 /**
  * @desc    Update Room Details
