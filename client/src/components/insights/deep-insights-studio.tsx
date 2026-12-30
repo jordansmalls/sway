@@ -41,7 +41,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts"
-import { toast } from "sonner"
+import { toast } from "@/lib/toast"
 
 import { getApiErrorMessage } from "@/api/client"
 import {
@@ -542,9 +542,18 @@ export function DeepInsightsStudio({
     try {
       await navigator.clipboard.writeText(activeReport.synthesis.bookingPitch)
       setCopiedPitch(true)
-      toast.success("Booking pitch copied to clipboard")
+      toast.success("Booking pitch copied to clipboard", {
+        flaggedTitle: "Booking pitch copied",
+        description: "Ready to paste into emails, press kits, or promoter DMs.",
+        flagGatedDescription: true,
+      })
     } catch {
-      toast.error("Unable to copy booking pitch")
+      toast.error("Unable to copy booking pitch", {
+        flaggedTitle: "Couldn't copy booking pitch",
+        description:
+          "Your browser blocked clipboard access. Select and copy the text manually instead.",
+        flagGatedDescription: true,
+      })
     }
   }
 

@@ -18,7 +18,7 @@ import {
   Trash2,
   Upload,
 } from "lucide-react"
-import { toast } from "sonner"
+import { toast } from "@/lib/toast"
 
 import { getApiErrorMessage } from "@/api/client"
 import {

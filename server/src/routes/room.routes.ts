@@ -11,11 +11,13 @@ import {
     fetchRoomRecap,
     generateRoomRecapAi,
     fetchRoomDetails,
+    fetchRoomDisplay,
     fetchRoomQrPng,
     fetchRoomRequests,
     fetchRoomPlayedRequests,
     fetchUserLatestRooms,
     fetchActiveRoomSummary,
+    purgeExplicitRequests,
 } from "../controllers/room.controller";
 import {
     acceptRoomModeratorInvite,
@@ -125,6 +127,13 @@ router.get("/:roomId/messages", protect, requireModeratorsFlag, djLimiter, fetch
 router.post("/:roomId/messages", protect, requireModeratorsFlag, djLimiter, sendModeratorMessage);
 
 /**
+ * @desc    Purge all pending explicit requests from an active room
+ * @route   POST /api/rooms/:roomId/purge-explicit
+ * @access  PRIVATE (host or accepted moderator)
+ */
+router.post("/:roomId/purge-explicit", protect, djLimiter, purgeExplicitRequests);
+
+/**
  * @desc    Update Room Details
  * @route   PUT /api/rooms/:roomId
  * @access  PRIVATE
@@ -158,6 +167,13 @@ router.post("/:roomCode/recap/ai", protect, djLimiter, generateRoomRecapAi);
  * @access  PUBLIC
  */
 router.get("/:roomCode/qr.png", roomReadLimiter, fetchRoomQrPng);
+
+/**
+ * @desc    Fetch single-payload Venue Display data for a room
+ * @route   GET /api/rooms/:roomCode/display
+ * @access  PUBLIC
+ */
+router.get("/:roomCode/display", roomReadLimiter, fetchRoomDisplay);
 
 /**
  * @desc    Fetch Room Details

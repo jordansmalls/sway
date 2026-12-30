@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { toast } from 'sonner';
+import { toast } from '@/lib/toast';
 
 import { SpinnerButton } from '../buttons/spinner-button';
 import {
@@ -51,7 +51,12 @@ export function TracklistExportDropdown({
   const isLoading = exportingFormat !== null;
 
   const handleExport = async (format: TracklistExportFormat) => {
-    if (!roomId) return toast.error("Oops! Something went wrong.", { description: 'We messed up on our end, please try again.' });
+    if (!roomId) {
+      return toast.error("Oops! Something went wrong.", {
+        flaggedTitle: "Couldn't export tracklist",
+        description: 'We messed up on our end, please try again.',
+      });
+    }
 
     try {
       setExportingFormat(format);
@@ -73,10 +78,15 @@ export function TracklistExportDropdown({
         downloadFile(data, `${filenameBase}.txt`, 'text/plain');
       }
 
-      toast.success("Success!", { description: `You have successfully exported the tracklist as ${format}.` })
+      toast.success("Success!", {
+        flaggedTitle: "Tracklist exported",
+        description: `You have successfully exported the tracklist as ${format}.`,
+        flaggedDescription: `Your ${format.toUpperCase()} tracklist download has started.`,
+      })
     } catch (err) {
       console.error(`There was an error attempting to export:`, err);
       toast.error('Oops! Export failed.', {
+        flaggedTitle: 'Export failed',
         description: getApiErrorMessage(
           err,
           'Something went wrong, and you are unable to download this tracklist. Please try again soon.'

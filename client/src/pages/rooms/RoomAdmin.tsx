@@ -13,7 +13,7 @@ import { BoothTeamBar } from '../../components/rooms/booth-team-bar';
 import { ModeratorChat } from '../../components/rooms/moderator-chat';
 import { useRoomRealtime } from '@/hooks/use-room-realtime';
 import { useRoomModeratorRealtime } from '@/hooks/use-moderator-realtime';
-import { toast } from 'sonner';
+import { toast } from '@/lib/toast';
 import { Button } from '../../components/ui/button';
 import { Folder, MonitorUp, ShieldCheck, SquareArrowOutUpRight } from 'lucide-react';
 
@@ -89,10 +89,16 @@ const RoomAdmin = () => {
     role: 'dj',
     onRequestCreated: (request) => {
       if (consumeLocalRequestSubmission(room?._id ?? '', request)) return;
-      toast.success('You Have a New Request!', { description: `${request.track.title} by ${request.track.artist}` });
+      toast.success('You Have a New Request!', {
+        flaggedTitle: 'New song request',
+        description: `${request.track.title} by ${request.track.artist}`,
+      });
     },
     onRoomEnded: () => {
-      toast.info("Party's over.", { description: 'This room is now over — check out the room recap or tracklist.' });
+      toast.info("Party's over.", {
+        flaggedTitle: 'Room ended',
+        description: 'This room is now over — check out the room recap or tracklist.',
+      });
       navigateToEnded();
     },
   });

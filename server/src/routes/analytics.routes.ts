@@ -9,7 +9,9 @@ import {
     totalRoomsHosted,
 } from "../controllers/profile.controller";
 import {
+    analyticsOverview,
     analyticsSummary,
+    crateGaps,
     mostPlayedSongs,
     mostRequestedSongs,
     mostUpvotedSongs,
@@ -25,6 +27,8 @@ import {
 
 const router = express.Router();
 
+router.get("/:userId/overview", protect, djLimiter, analyticsOverview);
+router.get("/:userId/crate-gaps", protect, djLimiter, crateGaps);
 router.get("/:userId/request-activity", protect, djLimiter, requestActivity);
 router.get("/:userId/attendance", protect, djLimiter, roomAttendance);
 router.get("/:userId/deep-insights", protect, djLimiter, getDeepInsights);

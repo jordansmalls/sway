@@ -1,6 +1,6 @@
 import { Link, useNavigate } from "react-router-dom"
 import { Check, ExternalLink, Inbox, Radio, ShieldCheck, Users, X } from "lucide-react"
-import { toast } from "sonner"
+import { toast } from "@/lib/toast"
 
 import { getApiErrorMessage } from "@/api/client"
 import {
@@ -162,8 +162,14 @@ export function ModeratorDashboard() {
 
   async function handleDecline(roomId: string) {
     try {
+      const declinedRoomName = invites.find((item) => item.roomId === roomId)?.roomName
       await declineMutation.mutateAsync(roomId)
-      toast.info("Invite declined")
+      toast.info("Invite declined", {
+        description: declinedRoomName
+          ? `You declined the moderator invite for ${declinedRoomName}.`
+          : "This moderator invite has been removed from your inbox.",
+        flagGatedDescription: true,
+      })
     } catch (error) {
       toast.error("Couldn't decline invite", {
         description: getApiErrorMessage(error, "Please try again."),
@@ -337,8 +343,14 @@ export function ModeratorAccessStrip() {
 
   async function handleDecline(roomId: string) {
     try {
+      const declinedRoomName = invites.find((item) => item.roomId === roomId)?.roomName
       await declineMutation.mutateAsync(roomId)
-      toast.info("Invite declined")
+      toast.info("Invite declined", {
+        description: declinedRoomName
+          ? `You declined the moderator invite for ${declinedRoomName}.`
+          : "This moderator invite has been removed from your inbox.",
+        flagGatedDescription: true,
+      })
     } catch (error) {
       toast.error("Couldn't decline invite", {
         description: getApiErrorMessage(error, "Please try again."),

@@ -50,6 +50,16 @@ const roomSchema = Schema.create(
             type: Boolean,
             default: true,
         },
+        acceptingRequests: {
+            type: Boolean,
+            default: true,
+        },
+        maxPendingPerGuest: {
+            type: Number,
+            default: 5,
+            min: 1,
+            max: 50,
+        },
         uniqueGuests: {
             type: Number,
             default: 0,

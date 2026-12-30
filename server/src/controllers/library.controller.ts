@@ -9,6 +9,7 @@ import {
     LibraryValidationError,
     listUserCrates,
     matchTracksAgainstLibrary,
+    searchUserLibraryTracks,
 } from "../services/library-import.service";
 
 function getAuthenticatedUserId(req: Request): string | null {
@@ -161,6 +162,60 @@ export const getCrateDetail = async (req: Request, res: Response) => {
     }
 };
 
+function parseOptionalFiniteQueryNumber(value: unknown, label: string): number | undefined {
+    if (value === undefined) return undefined;
+    if (typeof value !== "string") {
+        throw new LibraryValidationError(`${label} must be a finite number.`);
+    }
+    const trimmed = value.trim();
+    if (!trimmed) return undefined;
+    const parsed = Number(trimmed);
+    if (!Number.isFinite(parsed)) {
+        throw new LibraryValidationError(`${label} must be a finite number.`);
+    }
+    return parsed;
+}
+
+/**
+ * @desc    Search tracks across the authenticated DJ's imported library
+ * @route   GET /api/library/tracks
+ * @access  PRIVATE
+ */
+export const searchLibraryTracks = async (req: Request, res: Response) => {
+    const userId = getAuthenticatedUserId(req);
+    if (!userId) {
+        return res.status(401).json({ success: false, message: "Not authorized, no user" });
+    }
+
+    try {
+        const q = typeof req.query.q === "string" ? req.query.q : undefined;
+        const key = typeof req.query.key === "string" ? req.query.key : undefined;
+        const genre = typeof req.query.genre === "string" ? req.query.genre : undefined;
+        const cursor = typeof req.query.cursor === "string" ? req.query.cursor : undefined;
+        const bpmMin = parseOptionalFiniteQueryNumber(req.query.bpmMin, "bpmMin");
+        const bpmMax = parseOptionalFiniteQueryNumber(req.query.bpmMax, "bpmMax");
+        const limit = parsePositiveQueryInt(req.query.limit, 50);
+
+        const result = await searchUserLibraryTracks(userId, {
+            q,
+            bpmMin,
+            bpmMax,
+            key,
+            genre,
+            cursor,
+            limit,
+        });
+
+        return res.status(200).json({
+            success: true,
+            tracks: result.tracks,
+            pagination: result.pagination,
+        });
+    } catch (err) {
+        return handleControllerError(req, res, err, "Failed to search library tracks");
+    }
+};
+
 /**
  * @desc    Match requested/candidate tracks against the DJ's imported crates
  * @route   POST /api/library/match
@@ -173,7 +228,11 @@ export const matchTracks = async (req: Request, res: Response) => {
     }
 
     try {
-        const result = await matchTracksAgainstLibrary(userId, req.body?.tracks);
+        const result = await matchTracksAgainstLibrary(
+            userId,
+            req.body?.tracks,
+            req.body?.anchorTrack,
+        );
         return res.status(200).json({
             success: true,
             hasLibrary: result.hasLibrary,

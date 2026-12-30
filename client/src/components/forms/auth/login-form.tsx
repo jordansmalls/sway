@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { toast } from 'sonner';
+import { toast } from '@/lib/toast';
 import { useLoginMutation } from '@/api/auth';
 import { getApiErrorMessage } from '@/api/client';
 import { cn } from '@/lib/utils';

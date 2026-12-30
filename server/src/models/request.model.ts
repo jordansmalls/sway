@@ -43,6 +43,10 @@ const trackSchema = new Schema(
             type: Number,
             required: false,
         },
+        previewUrl: {
+            type: String,
+            default: null,
+        },
     },
     { _id: false },
 );
@@ -81,6 +85,20 @@ const requestSchema = new Schema(
             type: Date,
             default: null,
         },
+        rejectedReason: {
+            type: String,
+            default: null,
+            maxLength: 200,
+        },
+        rejectedAt: {
+            type: Date,
+            default: null,
+        },
+        dedication: {
+            type: String,
+            default: null,
+            maxLength: 140,
+        },
         // Internal link to the playing row demoted when this row started playing.
         // Hidden from default queries and JSON serialization; undo selects it explicitly.
         demotedRequestId: {
@@ -117,6 +135,7 @@ const requestSchema = new Schema(
 );
 
 const hideInternalFields = (_doc: unknown, ret: Record<string, unknown>) => {
+    delete ret.guestId;
     delete ret.demotedRequestId;
     delete ret.boothNote;
     delete ret.boothNoteBy;

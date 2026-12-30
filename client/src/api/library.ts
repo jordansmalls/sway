@@ -1,4 +1,10 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useMemo } from "react"
+import {
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type QueryClient,
+} from "@tanstack/react-query"
 
 import { analyticsKeys } from "@/api/analytics"
 import { apiClient } from "@/api/client"
@@ -276,8 +282,10 @@ export const libraryKeys = {
       params?.limit ?? 50,
       params?.q ?? "",
     ] as const,
+  matchAll: () => [...libraryKeys.all, "match"] as const,
+  matchCache: () => [...libraryKeys.all, "match", "cache"] as const,
   match: (trackSignature: string) =>
-    [...libraryKeys.all, "match", trackSignature] as const,
+    [...libraryKeys.all, "match", "batch", trackSignature] as const,
 }
 
 export async function importLibrary(
@@ -373,19 +381,263 @@ export function useLibraryCrateDetailQuery(
   })
 }
 
+const MAX_LIBRARY_MATCH_BATCH_SIZE = 100
+
+const EMPTY_LIBRARY_MATCH_ENTRY: LibraryMatchEntry = {
+  inCrate: false,
+  bpm: null,
+  camelotKey: null,
+  musicalKey: null,
+  genre: null,
+  crateNames: [],
+}
+
+export interface LibraryMatchCacheState {
+  hasLibrary: boolean | null
+  entries: Record<string, LibraryMatchEntry>
+}
+
+const libraryMatchCacheVersions = new WeakMap<QueryClient, number>()
+
+function getLibraryMatchCacheVersion(queryClient: QueryClient): number {
+  return libraryMatchCacheVersions.get(queryClient) ?? 0
+}
+
+function bumpLibraryMatchCacheVersion(queryClient: QueryClient): number {
+  const next = getLibraryMatchCacheVersion(queryClient) + 1
+  libraryMatchCacheVersions.set(queryClient, next)
+  return next
+}
+
+export function getLibraryMatchTrackKey(
+  track: Pick<LibraryMatchTrackQuery, "title" | "artist">
+): string {
+  const normalizedTitle = track.title.trim().toLowerCase()
+  const normalizedArtist = (track.artist || "").trim().toLowerCase()
+  return `${normalizedTitle}::${normalizedArtist}`
+}
+
+export function readLibraryMatchCache(
+  queryClient: QueryClient
+): LibraryMatchCacheState {
+  const state = queryClient.getQueryState<LibraryMatchCacheState>(
+    libraryKeys.matchCache()
+  )
+  if (!state || state.isInvalidated || !state.data) {
+    return { hasLibrary: null, entries: {} }
+  }
+  return state.data
+}
+
+function writeLibraryMatchCache(
+  queryClient: QueryClient,
+  nextState: LibraryMatchCacheState
+) {
+  const cacheKey = libraryKeys.matchCache()
+  queryClient.setQueryDefaults(cacheKey, { gcTime: Infinity })
+  queryClient.setQueryData<LibraryMatchCacheState>(cacheKey, nextState)
+}
+
+export function invalidateLibraryMatchCache(queryClient: QueryClient) {
+  bumpLibraryMatchCacheVersion(queryClient)
+  queryClient.removeQueries({
+    queryKey: libraryKeys.matchCache(),
+    exact: true,
+  })
+  queryClient.removeQueries({
+    queryKey: libraryKeys.matchAll(),
+    type: "inactive",
+  })
+  queryClient.invalidateQueries({
+    queryKey: libraryKeys.matchAll(),
+    type: "active",
+  })
+}
+
+export function getPartialCachedLibraryMatchResponse(
+  queryClient: QueryClient,
+  tracks: LibraryMatchTrackQuery[]
+): LibraryMatchResponse | undefined {
+  if (tracks.length === 0) {
+    return undefined
+  }
+
+  const cache = readLibraryMatchCache(queryClient)
+  if (cache.hasLibrary === false) {
+    return {
+      success: true,
+      hasLibrary: false,
+      matches: {},
+    }
+  }
+
+  if (cache.hasLibrary !== true) {
+    return undefined
+  }
+
+  const matches: Record<string, LibraryMatchEntry> = {}
+  let matchedCount = 0
+
+  for (const track of tracks) {
+    const key = getLibraryMatchTrackKey(track)
+    if (Object.prototype.hasOwnProperty.call(cache.entries, key)) {
+      matches[track.id] = cache.entries[key]
+      matchedCount += 1
+    }
+  }
+
+  if (matchedCount === 0) {
+    return undefined
+  }
+
+  return {
+    success: true,
+    hasLibrary: true,
+    matches,
+  }
+}
+
+function buildMatchesForTracks(
+  tracks: LibraryMatchTrackQuery[],
+  entries: Record<string, LibraryMatchEntry>
+): Record<string, LibraryMatchEntry> {
+  const matches: Record<string, LibraryMatchEntry> = {}
+  for (const track of tracks) {
+    const key = getLibraryMatchTrackKey(track)
+    matches[track.id] = Object.prototype.hasOwnProperty.call(entries, key)
+      ? entries[key]
+      : EMPTY_LIBRARY_MATCH_ENTRY
+  }
+  return matches
+}
+
+export async function fetchIncrementalLibraryMatches(
+  queryClient: QueryClient,
+  tracks: LibraryMatchTrackQuery[],
+  fetcher: (
+    batch: LibraryMatchTrackQuery[]
+  ) => Promise<LibraryMatchResponse> = matchLibraryTracks
+): Promise<LibraryMatchResponse> {
+  const initialCache = readLibraryMatchCache(queryClient)
+
+  if (tracks.length === 0) {
+    return {
+      success: true,
+      hasLibrary: initialCache.hasLibrary === true,
+      matches: {},
+    }
+  }
+
+  if (initialCache.hasLibrary === false) {
+    return {
+      success: true,
+      hasLibrary: false,
+      matches: {},
+    }
+  }
+
+  const uncachedTracks: LibraryMatchTrackQuery[] = []
+  const seenUncachedKeys = new Set<string>()
+
+  for (const track of tracks) {
+    const key = getLibraryMatchTrackKey(track)
+    const isCached =
+      initialCache.hasLibrary === true &&
+      Object.prototype.hasOwnProperty.call(initialCache.entries, key)
+    if (!isCached && !seenUncachedKeys.has(key)) {
+      seenUncachedKeys.add(key)
+      uncachedTracks.push(track)
+    }
+  }
+
+  if (uncachedTracks.length === 0 && initialCache.hasLibrary === true) {
+    return {
+      success: true,
+      hasLibrary: true,
+      matches: buildMatchesForTracks(tracks, initialCache.entries),
+    }
+  }
+
+  const startVersion = getLibraryMatchCacheVersion(queryClient)
+  const fetchedEntries: Record<string, LibraryMatchEntry> = {}
+
+  for (
+    let offset = 0;
+    offset < uncachedTracks.length;
+    offset += MAX_LIBRARY_MATCH_BATCH_SIZE
+  ) {
+    const batch = uncachedTracks.slice(
+      offset,
+      offset + MAX_LIBRARY_MATCH_BATCH_SIZE
+    )
+    const response = await fetcher(batch)
+
+    if (!response.hasLibrary) {
+      if (getLibraryMatchCacheVersion(queryClient) === startVersion) {
+        writeLibraryMatchCache(queryClient, {
+          hasLibrary: false,
+          entries: {},
+        })
+      }
+      return {
+        success: true,
+        hasLibrary: false,
+        matches: {},
+      }
+    }
+
+    for (const track of batch) {
+      const key = getLibraryMatchTrackKey(track)
+      fetchedEntries[key] =
+        response.matches[track.id] ?? EMPTY_LIBRARY_MATCH_ENTRY
+    }
+  }
+
+  const latestCache = readLibraryMatchCache(queryClient)
+  const mergedEntries: Record<string, LibraryMatchEntry> = {
+    ...(latestCache.hasLibrary === true ? latestCache.entries : {}),
+    ...fetchedEntries,
+  }
+
+  if (getLibraryMatchCacheVersion(queryClient) === startVersion) {
+    writeLibraryMatchCache(queryClient, {
+      hasLibrary: true,
+      entries: mergedEntries,
+    })
+  }
+
+  return {
+    success: true,
+    hasLibrary: true,
+    matches: buildMatchesForTracks(tracks, mergedEntries),
+  }
+}
+
 export function useLibraryMatchQuery(
   tracks: LibraryMatchTrackQuery[],
   options?: { enabled?: boolean }
 ) {
-  const trackSignature = tracks
-    .map((t) => `${t.id}:${t.title}:${t.artist}`)
-    .sort()
-    .join("|")
+  const queryClient = useQueryClient()
+  const enabled = tracks.length > 0 && options?.enabled !== false
+
+  const trackSignature = useMemo(
+    () =>
+      tracks
+        .map((t) => `${t.id}:${getLibraryMatchTrackKey(t)}`)
+        .sort()
+        .join("|"),
+    [tracks]
+  )
 
   return useQuery({
     queryKey: libraryKeys.match(trackSignature),
-    queryFn: () => matchLibraryTracks(tracks),
-    enabled: tracks.length > 0 && options?.enabled !== false,
+    queryFn: () => fetchIncrementalLibraryMatches(queryClient, tracks),
+    enabled,
+    staleTime: 1000 * 60 * 5,
+    placeholderData: () =>
+      enabled
+        ? getPartialCachedLibraryMatchResponse(queryClient, tracks)
+        : undefined,
   })
 }
 
@@ -399,6 +651,7 @@ export function useImportLibraryMutation() {
         success: true,
         trends: data.trends,
       })
+      invalidateLibraryMatchCache(queryClient)
       queryClient.invalidateQueries({ queryKey: libraryKeys.all })
       queryClient.invalidateQueries({ queryKey: analyticsKeys.all })
     },
@@ -411,6 +664,7 @@ export function useDeleteLibraryCrateMutation() {
   return useMutation({
     mutationFn: deleteLibraryCrate,
     onSuccess: () => {
+      invalidateLibraryMatchCache(queryClient)
       queryClient.invalidateQueries({ queryKey: libraryKeys.all })
       queryClient.invalidateQueries({ queryKey: analyticsKeys.all })
     },
@@ -423,6 +677,7 @@ export function useClearLibraryMutation() {
   return useMutation({
     mutationFn: clearLibrary,
     onSuccess: () => {
+      invalidateLibraryMatchCache(queryClient)
       queryClient.invalidateQueries({ queryKey: libraryKeys.all })
       queryClient.invalidateQueries({ queryKey: analyticsKeys.all })
     },

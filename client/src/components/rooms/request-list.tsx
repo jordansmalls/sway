@@ -1,6 +1,6 @@
 import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { ThumbsUp, ListMusic } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/lib/toast';
 import { Spinner } from '../ui/spinner';
 import { sortRequestsForQueue, useRequestsByRoomQuery, useUpvoteRequestMutation } from '@/api/requests';
 import type { SongRequest } from '@/api/types';

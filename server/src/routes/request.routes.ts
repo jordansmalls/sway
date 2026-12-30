@@ -1,9 +1,14 @@
 import {
     createRequest,
     upvoteRequest,
+    unvoteSongRequest,
+    withdrawSongRequest,
     markRequestPlaying,
     markRequestPlayed,
     undoRequestPlaying,
+    rejectSongRequest,
+    restoreSongRequest,
+    batchModerateRequests,
     deleteRequest,
     updateRequestBoothMeta,
     fetchRequestDetails,
@@ -25,6 +30,13 @@ const roomOwnerLimiter: RequestHandler = (req, res, next) => (res.locals.roomOwn
 // === Private Routes === //
 
 /**
+ * @desc    Batch delete or reject pending Song Requests in a room
+ * @route   PUT /api/requests/batch
+ * @access  PRIVATE (host or accepted moderator)
+ */
+router.put("/batch", protect, djLimiter, batchModerateRequests);
+
+/**
  * @desc    Mark Song Request as Playing
  * @route   PUT /api/requests/:requestId/mark-playing
  * @access  PRIVATE
@@ -44,6 +56,20 @@ router.put("/:requestId/mark-played", protect, djLimiter, markRequestPlayed);
  * @access  PRIVATE
  */
 router.put("/:requestId/undo-playing", protect, djLimiter, undoRequestPlaying);
+
+/**
+ * @desc    Reject a pending Song Request with an optional reason
+ * @route   PUT /api/requests/:requestId/reject
+ * @access  PRIVATE (host or accepted moderator)
+ */
+router.put("/:requestId/reject", protect, djLimiter, rejectSongRequest);
+
+/**
+ * @desc    Restore a rejected Song Request back to pending
+ * @route   PUT /api/requests/:requestId/restore
+ * @access  PRIVATE (host or accepted moderator)
+ */
+router.put("/:requestId/restore", protect, djLimiter, restoreSongRequest);
 
 /**
  * @desc    Remove a Song Request
@@ -74,6 +100,20 @@ router.post("/", ensureGuestId, identifyRoomOwner, guestIpLimiter, voteLimiter, 
  * @access  PUBLIC
  */
 router.put("/vote", guestIpLimiter, ensureGuestId, voteLimiter, upvoteRequest);
+
+/**
+ * @desc    Remove guest's vote from a pending song
+ * @route   DELETE /api/requests/:requestId/vote
+ * @access  PUBLIC
+ */
+router.delete("/:requestId/vote", guestIpLimiter, ensureGuestId, voteLimiter, unvoteSongRequest);
+
+/**
+ * @desc    Guest withdraws their own pending song request
+ * @route   DELETE /api/requests/:requestId/withdraw
+ * @access  PUBLIC
+ */
+router.delete("/:requestId/withdraw", guestIpLimiter, ensureGuestId, voteLimiter, withdrawSongRequest);
 
 /**
  * @desc    Get Room Requests

@@ -13,8 +13,27 @@ const transitions: Record<Status, Status[]> = {
 
 type RequestDocument = NonNullable<Awaited<ReturnType<typeof Request.findOne>>>;
 
-function failure(status: number, message: string): never {
-    throw Object.assign(new Error(message), { status, expose: true });
+function failure(status: number, message: string, code?: string): never {
+    throw Object.assign(new Error(message), { status, expose: true, ...(code ? { code } : {}) });
+}
+
+export async function assertRoomModerationAccess(roomId: string, actorId: string) {
+    if (!Types.ObjectId.isValid(roomId)) failure(400, "Invalid room ID.");
+    const room = await Room.findById(roomId).select("_id roomCreator active").lean();
+    if (!room) failure(404, "Room not found.");
+    const isOwner = String(room.roomCreator) === String(actorId);
+    if (!isOwner) {
+        const [flagEnabled, isModerator] = await Promise.all([
+            User.exists({ _id: actorId, "featureFlags.moderators": true }),
+            RoomModerator.exists({
+                roomId: room._id,
+                userId: actorId,
+                status: "accepted",
+            }),
+        ]);
+        if (!flagEnabled || !isModerator) failure(403, "Not authorized to moderate this room.");
+    }
+    return room;
 }
 
 export async function ownedRequestFilter(requestId: string, actorId: string) {
@@ -230,5 +249,94 @@ export async function undoRequestPlaying(requestId: string, ownerId: string): Pr
         }
 
         return { roomId: filter.roomId, request: targetState, changed: true, deleted: false, restored };
+    });
+}
+
+/**
+ * Reject a pending request with an optional reason. Releases the active-track slot
+ * while keeping the rejected record so guest re-request spam can be blocked.
+ */
+export async function rejectRequest(requestId: string, actorId: string, reason: string | null = null) {
+    const filter = await ownedRequestFilter(requestId, actorId);
+    return withQueueAdmission(String(filter.roomId), async () => {
+        const original = await Request.findOne(filter);
+        if (!original) failure(404, "Request not found.");
+        if (original.status === "rejected") {
+            return { request: original, changed: false };
+        }
+        if (original.status !== "pending") {
+            failure(409, "Only pending requests can be rejected.");
+        }
+
+        const now = new Date();
+        const updated = await Request.findOneAndUpdate(
+            { ...filter, status: "pending" },
+            {
+                $set: {
+                    status: "rejected",
+                    rejectedReason: reason,
+                    rejectedAt: now,
+                },
+                $unset: { demotedRequestId: 1 },
+            },
+            { returnDocument: "after" },
+        );
+        if (updated) return { request: updated, changed: true };
+        const current = await Request.findOne(filter);
+        if (current?.status === "rejected") return { request: current, changed: false };
+        failure(409, "Request changed. Please try again.");
+    });
+}
+
+/**
+ * Restore a rejected request back to pending if the room is still active
+ * and no duplicate active track exists in the queue.
+ */
+export async function restoreRequest(requestId: string, actorId: string) {
+    const filter = await ownedRequestFilter(requestId, actorId);
+    return withQueueAdmission(String(filter.roomId), async () => {
+        const room = await Room.findById(filter.roomId).select("active").lean();
+        if (!room) failure(404, "Room not found.");
+        if (!room.active) failure(409, "This room has ended and cannot restore requests.", "ROOM_ENDED");
+
+        const original = await Request.findOne(filter);
+        if (!original) failure(404, "Request not found.");
+        if (original.status === "pending") {
+            return { request: original, changed: false };
+        }
+        if (original.status !== "rejected") {
+            failure(409, "Only rejected requests can be restored.");
+        }
+
+        const conflict = await Request.exists({
+            roomId: filter.roomId,
+            "track.spotifyTrackId": original.track.spotifyTrackId,
+            status: { $in: ["pending", "playing"] },
+            _id: { $ne: original._id },
+        });
+        if (conflict) failure(409, "This song is already in the active queue.", "TRACK_ALREADY_QUEUED");
+
+        try {
+            const updated = await Request.findOneAndUpdate(
+                { ...filter, status: "rejected" },
+                {
+                    $set: {
+                        status: "pending",
+                        rejectedReason: null,
+                        rejectedAt: null,
+                    },
+                },
+                { returnDocument: "after" },
+            );
+            if (updated) return { request: updated, changed: true };
+        } catch (error) {
+            if ((error as { code?: number }).code === 11000) {
+                failure(409, "This song is already in the active queue.", "TRACK_ALREADY_QUEUED");
+            }
+            throw error;
+        }
+        const current = await Request.findOne(filter);
+        if (current?.status === "pending") return { request: current, changed: false };
+        failure(409, "Request changed. Please try again.");
     });
 }

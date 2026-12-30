@@ -15,7 +15,7 @@ import {
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { cn } from '../../lib/utils';
-import { toast } from 'sonner';
+import { toast } from '@/lib/toast';
 import { SpinnerButton } from '../buttons/spinner-button';
 import { ExplicitBadge } from '../rooms/explicit-badge';
 import SpotifySearch, { type SpotifySearchTrack } from '../rooms/spotify-search';
@@ -48,7 +48,10 @@ const RequestDialog = ({ roomId, triggerText, classes, triggerIcon, pulsating = 
 
   const createRequest = async () => {
     if (!selectedTrack) {
-      toast.error("Oops! You didn't pick a song.", { description: "Please select a song before attempting to send off your request." })
+      toast.error("Oops! You didn't pick a song.", {
+        flaggedTitle: "Choose a song first",
+        description: "Please select a song before attempting to send off your request.",
+      })
       return;
     }
     if (selectedTrackBlocked) return;
@@ -70,6 +73,7 @@ const RequestDialog = ({ roomId, triggerText, classes, triggerIcon, pulsating = 
       });
     } catch (error) {
       toast.error("Oops! Your request couldn't be processed.", {
+        flaggedTitle: "Couldn't send request",
         description: getApiErrorMessage(error, 'Please try again in a moment.'),
       });
     }

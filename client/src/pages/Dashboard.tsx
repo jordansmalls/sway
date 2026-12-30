@@ -16,6 +16,8 @@ import {
   CheckCheck,
   CheckCircle2,
   ChevronDown,
+  Clock,
+  Disc3,
   ListOrdered,
   Plus,
   Search,
@@ -47,6 +49,7 @@ import {
 } from "@/components/rooms/moderator-dashboard"
 import { hasModeratorsFeature } from "@/lib/feature-flags"
 import {
+  formatAnalyticsPlaytime,
   useAnalyticsSummaryQuery,
   useGlobalTracksQuery,
   useRequestActivityQuery,
@@ -134,42 +137,109 @@ function StatCards({
   totals?: AnalyticsTotals
   isLoading: boolean
 }) {
+  const trackedPlayedCount = totals?.trackedPlayedCount ?? 0
+  const totalPlayedRequests = totals?.requestsPlayed ?? 0
+  const crateOverlap = totals?.crateOverlap
+
   return (
-    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-      {stats.map((stat) => {
-        const badge = isLoading ? null : stat.getBadge?.(totals) ?? null
-        return (
-          <div key={stat.label} className="flex flex-col gap-3 rounded-lg border bg-muted/30 p-3">
-            <div className="flex items-center justify-between text-sm font-medium text-muted-foreground">
-              <span>{stat.label}</span>
-              <stat.icon className="size-3.5" />
-            </div>
-            <div className="rounded-md border bg-card p-3">
-              <div className="flex items-center justify-between">
-                {isLoading ? (
-                  <Skeleton className="h-8 w-20" />
-                ) : (
-                  totals ? (
-                    <NumberTicker
-                      value={stat.getValue(totals)}
-                      decimalPlaces={stat.decimalPlaces}
-                      className="text-2xl font-semibold tracking-tight"
-                    />
-                  ) : <span className="text-2xl font-semibold tracking-tight">—</span>
-                )}
-                {badge ? (
-                  <span className="rounded border border-emerald-200 bg-emerald-100 px-1.5 py-0.5 text-xs font-medium tabular-nums text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-300">
-                    {badge}
-                  </span>
-                ) : null}
+    <div className="space-y-3">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        {stats.map((stat) => {
+          const badge = isLoading ? null : stat.getBadge?.(totals) ?? null
+          return (
+            <div key={stat.label} className="flex flex-col gap-3 rounded-lg border bg-muted/30 p-3">
+              <div className="flex items-center justify-between text-sm font-medium text-muted-foreground">
+                <span>{stat.label}</span>
+                <stat.icon className="size-3.5" />
               </div>
-              <p className="mt-2 text-xs text-muted-foreground">
-                {stat.getDescription(totals)}
-              </p>
+              <div className="rounded-md border bg-card p-3">
+                <div className="flex items-center justify-between">
+                  {isLoading ? (
+                    <Skeleton className="h-8 w-20" />
+                  ) : (
+                    totals ? (
+                      <NumberTicker
+                        value={stat.getValue(totals)}
+                        decimalPlaces={stat.decimalPlaces}
+                        className="text-2xl font-semibold tracking-tight"
+                      />
+                    ) : <span className="text-2xl font-semibold tracking-tight">—</span>
+                  )}
+                  {badge ? (
+                    <span className="rounded border border-emerald-200 bg-emerald-100 px-1.5 py-0.5 text-xs font-medium tabular-nums text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-300">
+                      {badge}
+                    </span>
+                  ) : null}
+                </div>
+                <p className="mt-2 text-xs text-muted-foreground">
+                  {stat.getDescription(totals)}
+                </p>
+              </div>
             </div>
+          )
+        })}
+      </div>
+
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <div className="flex items-center justify-between gap-3 rounded-lg border bg-card px-4 py-3">
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+              <Clock className="size-3.5 shrink-0" />
+              <span>Music Played</span>
+            </div>
+            <p className="mt-1 truncate text-xs text-muted-foreground">
+              {isLoading
+                ? "Calculating tracked playtime..."
+                : trackedPlayedCount > 0
+                  ? `${trackedPlayedCount.toLocaleString()} of ${totalPlayedRequests.toLocaleString()} played tracks tracked`
+                  : "Capture starts with new requests"}
+            </p>
           </div>
-        )
-      })}
+          {isLoading ? (
+            <Skeleton className="h-7 w-16 shrink-0" />
+          ) : (
+            <span className="shrink-0 text-xl font-semibold tracking-tight tabular-nums">
+              {totals ? formatAnalyticsPlaytime(totals) : "—"}
+            </span>
+          )}
+        </div>
+
+        <div className="flex items-center justify-between gap-3 rounded-lg border bg-card px-4 py-3">
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+              <Disc3 className="size-3.5 shrink-0" />
+              <span>From Your Crates</span>
+            </div>
+            <p className="mt-1 truncate text-xs text-muted-foreground">
+              {isLoading ? (
+                "Checking crate overlap..."
+              ) : crateOverlap?.hasLibrary ? (
+                crateOverlap.percentage !== null ? (
+                  `${crateOverlap.matchedPlayedCount.toLocaleString()} of ${crateOverlap.totalPlayedCount.toLocaleString()} played tracks matched`
+                ) : (
+                  "Play tracks to see crate overlap"
+                )
+              ) : (
+                <Link
+                  to="/library"
+                  className="font-medium text-foreground underline underline-offset-4 hover:text-primary"
+                >
+                  Import crates to track overlap
+                </Link>
+              )}
+            </p>
+          </div>
+          {isLoading ? (
+            <Skeleton className="h-7 w-16 shrink-0" />
+          ) : (
+            <span className="shrink-0 text-xl font-semibold tracking-tight tabular-nums">
+              {crateOverlap?.hasLibrary && crateOverlap.percentage !== null
+                ? `${Number(crateOverlap.percentage.toFixed(1))}%`
+                : "—"}
+            </span>
+          )}
+        </div>
+      </div>
     </div>
   )
 }

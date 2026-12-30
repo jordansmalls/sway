@@ -16,7 +16,7 @@ import { Label } from '@/components/ui/label';
 import RoomQrCodeAdmin from './room-qr-code-admin';
 import type { Room } from '@/api/types';
 import { Check, Copy, Send } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/lib/toast';
 import { useDemoSession } from '@/components/demo/demo-context';
 
 
@@ -53,13 +53,21 @@ export function ShareDialog({
         window.clearTimeout(copiedTimeoutRef.current);
       }
       setCopied(true);
-      toast.success('Link copied to clipboard');
+      toast.success('Link copied to clipboard', {
+        flaggedTitle: 'Link copied',
+        description: 'Share the room link with guests so they can join and request tracks.',
+        flagGatedDescription: true,
+      });
       copiedTimeoutRef.current = window.setTimeout(() => {
         setCopied(false);
         copiedTimeoutRef.current = null;
       }, 2000);
     } catch {
-      toast.error('Unable to copy link. Copy it manually instead.');
+      toast.error('Unable to copy link. Copy it manually instead.', {
+        flaggedTitle: "Couldn't copy link",
+        flaggedDescription: 'Your browser blocked clipboard access. Copy the room link manually instead.',
+        flagGatedDescription: true,
+      });
     }
   };
 

@@ -1,10 +1,12 @@
 import { lazy, Suspense, useState } from "react"
-import { useSearchParams } from "react-router-dom"
+import { Link, useSearchParams } from "react-router-dom"
 import {
   BarChart3,
   CalendarDays,
   CheckCheck,
   CheckCircle2,
+  Clock,
+  Disc3,
   Download,
   FileDown,
   ListOrdered,
@@ -14,6 +16,7 @@ import {
 import { Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, XAxis } from "recharts"
 
 import {
+  formatAnalyticsPlaytime,
   useAnalyticsSummaryQuery,
   useAttendanceAnalyticsQuery,
   useGlobalArtistsQuery,
@@ -165,7 +168,7 @@ function MetricCard({
 }: {
   title: string
   value: string
-  description: string
+  description: React.ReactNode
   icon: React.ComponentType<{ className?: string }>
   isLoading: boolean
 }) {
@@ -556,7 +559,7 @@ export default function Insights() {
                 </div>
               ) : null}
 
-              <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+              <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
                 <MetricCard
                   title="Rooms Hosted"
                   value={formatNumber(totals?.roomsHosted)}
@@ -583,6 +586,48 @@ export default function Insights() {
                   value={averageRequestsPerRoom.toFixed(1)}
                   description="How engaged your audiences are."
                   icon={ListOrdered}
+                  isLoading={isLoadingSummary}
+                />
+                <MetricCard
+                  title="Music Played"
+                  value={formatAnalyticsPlaytime(totals)}
+                  description={
+                    isLoadingSummary
+                      ? "Calculating tracked playtime."
+                      : (totals?.trackedPlayedCount ?? 0) > 0
+                        ? `${formatNumber(totals?.trackedPlayedCount)} of ${formatNumber(totals?.requestsPlayed)} played tracks with tracked duration.`
+                        : "Capture starts with new requests"
+                  }
+                  icon={Clock}
+                  isLoading={isLoadingSummary}
+                />
+                <MetricCard
+                  title="From Your Crates"
+                  value={
+                    totals?.crateOverlap?.hasLibrary &&
+                    totals.crateOverlap.percentage !== null
+                      ? `${Number(totals.crateOverlap.percentage.toFixed(1))}%`
+                      : "—"
+                  }
+                  description={
+                    isLoadingSummary ? (
+                      "Checking crate overlap."
+                    ) : totals?.crateOverlap?.hasLibrary ? (
+                      totals.crateOverlap.percentage !== null ? (
+                        `${formatNumber(totals.crateOverlap.matchedPlayedCount)} of ${formatNumber(totals.crateOverlap.totalPlayedCount)} played tracks matched`
+                      ) : (
+                        "Play requested tracks to track crate overlap."
+                      )
+                    ) : (
+                      <Link
+                        to="/library"
+                        className="font-medium text-foreground underline underline-offset-4 hover:text-primary"
+                      >
+                        Import crates to track overlap
+                      </Link>
+                    )
+                  }
+                  icon={Disc3}
                   isLoading={isLoadingSummary}
                 />
               </section>

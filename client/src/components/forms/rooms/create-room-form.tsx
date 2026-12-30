@@ -17,7 +17,7 @@ import {
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '../../ui/textarea';
-import { toast } from 'sonner';
+import { toast } from '@/lib/toast';
 import { useState } from 'react';
 import { useCreateRoomMutation } from '@/api/rooms';
 import { useAccountUsageQuery } from '@/api/usage';
@@ -48,7 +48,10 @@ export function CreateRoomForm({
       { roomName, roomDescription, allowExplicit },
       {
         onSuccess: (data) => {
-          toast.success("Success!",{ description: `The ${data.newRoom.roomName} room has been created and is now active.` })
+          toast.success("Success!", {
+            flaggedTitle: "Room created",
+            description: `The ${data.newRoom.roomName} room has been created and is now active.`,
+          })
           navigate(`/room/admin/${data.newRoom.roomCode}`);
         },
         onError: (error) => {

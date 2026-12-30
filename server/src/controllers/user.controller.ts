@@ -7,14 +7,76 @@ import Vote from "../models/vote.model";
 import RoomVisit from "../models/room-visit.model";
 import RoomModerator from "../models/room-moderator.model";
 import ModeratorMessage from "../models/moderator-message.model";
+import RoomRecap from "../models/room-recap.model";
+import Crate from "../models/crate.model";
+import CrateTrack from "../models/crate-track.model";
+import TrackConnection from "../models/track-connection.model";
+import LibraryImport from "../models/library-import.model";
+import Tracklist from "../models/tracklist.model";
+import DeepInsightsReport from "../models/deep-insights-report.model";
 import User from "../models/user.model";
 import validator from "validator";
 import Room from "../models/room.model";
 import Request from "../models/request.model";
+import { clearRoomPresence } from "../services/room-presence";
+import { clearBoothPresence } from "../services/booth-presence";
+import { invalidateLibraryTrendsCache } from "../services/library-import.service";
 import { clearAuthToken } from "../utils/generate.jwt";
 import { userHasActiveRoom } from "../utils/user.has.active.room";
 import { isDuplicateKeyError } from "../utils/is.duplicate.key.error";
-import { fetchAnalyticsSummaryForUser } from "./analytics.controller";
+import { TtlCache } from "../utils/ttl-cache";
+import { emitRoomEnded } from "./request.controller";
+import {
+    fetchAnalyticsSummaryForUser,
+    invalidateAnalyticsSummaryCache,
+    type AnalyticsSummaryTotals,
+} from "./analytics.controller";
+
+const PUBLIC_PROFILE_CACHE_TTL_MS = 60_000;
+const PUBLIC_PROFILE_CACHE_MAX_ENTRIES = 500;
+
+export interface PublicProfileActiveRoom {
+    _id: mongoose.Types.ObjectId;
+    roomName: string;
+    roomCode: string;
+    roomDescription: string;
+    allowExplicit: boolean;
+    createdAt: Date;
+}
+
+interface PublicProfilePayload {
+    success: true;
+    user: {
+        _id: mongoose.Types.ObjectId;
+        username: string | null | undefined;
+        createdAt: Date;
+    };
+    activeRoom: PublicProfileActiveRoom | null;
+    totals: AnalyticsSummaryTotals;
+    songs: {
+        mostRequested: any[];
+        mostPlayed: any[];
+        mostUpvoted: any[];
+    };
+}
+
+const publicProfileCache = new TtlCache<string, PublicProfilePayload | null>({
+    maxEntries: PUBLIC_PROFILE_CACHE_MAX_ENTRIES,
+    ttlMs: PUBLIC_PROFILE_CACHE_TTL_MS,
+    bypassInTest: true,
+});
+
+export const invalidatePublicProfileCache = (username?: string | null) => {
+    if (!username) return;
+    const normalized = username.trim().toLowerCase();
+    if (normalized) {
+        publicProfileCache.delete(normalized);
+    }
+};
+
+export const clearPublicProfileCache = () => {
+    publicProfileCache.clear();
+};
 
 /**
  * @desc    Update user profile
@@ -171,6 +233,8 @@ export const updateProfile = async (req: ExpressRequest, res: Response) => {
             user = userWithPassword;
         }
 
+        const previousUsername = user.username;
+
         if (nextUsername) user.username = nextUsername;
         if (nextEmail) user.email = nextEmail;
 
@@ -179,6 +243,11 @@ export const updateProfile = async (req: ExpressRequest, res: Response) => {
         }
 
         const updatedUser = await user.save();
+
+        if (nextUsername) {
+            invalidatePublicProfileCache(previousUsername);
+            invalidatePublicProfileCache(updatedUser.username);
+        }
 
         return res.status(200).json({
             success: true,
@@ -445,16 +514,78 @@ export const deleteAccount = async (req: ExpressRequest, res: Response) => {
             });
         }
 
-        const ownedRoomIds = await Room.find({ roomCreator: user._id }).distinct("_id");
-        await Vote.deleteMany({ roomId: { $in: ownedRoomIds } });
-        await RoomVisit.deleteMany({ roomId: { $in: ownedRoomIds } });
-        await RoomModerator.deleteMany({ $or: [{ userId: user._id }, { roomId: { $in: ownedRoomIds } }] });
-        await ModeratorMessage.deleteMany({ roomId: { $in: ownedRoomIds } });
+        const ownedRooms = await Room.find({ roomCreator: user._id })
+            .select("_id active")
+            .lean();
+        const ownedRoomIds = ownedRooms.map((room) => room._id);
+        const activeRoomIds = ownedRooms.filter((room) => room.active).map((room) => room._id);
+
+        if (activeRoomIds.length > 0) {
+            const now = new Date();
+            await Room.updateMany(
+                { _id: { $in: activeRoomIds }, active: true },
+                { $set: { active: false, endedAt: now } },
+            );
+            await Request.updateMany(
+                { roomId: { $in: activeRoomIds }, status: "playing", playedAt: null },
+                {
+                    $set: { status: "played", completedAt: now, playedAt: now },
+                    $unset: { demotedRequestId: "" },
+                },
+            );
+            await Request.updateMany(
+                { roomId: { $in: activeRoomIds }, status: "playing" },
+                {
+                    $set: { status: "played", completedAt: now },
+                    $unset: { demotedRequestId: "" },
+                },
+            );
+
+            for (const activeRoomId of activeRoomIds) {
+                const roomIdStr = String(activeRoomId);
+                clearRoomPresence(roomIdStr);
+                clearBoothPresence(roomIdStr);
+                try {
+                    emitRoomEnded(roomIdStr);
+                } catch (emitErr) {
+                    req.log.warn(
+                        { err: emitErr, roomId: roomIdStr },
+                        "Failed to emit room ended event during account deletion",
+                    );
+                }
+            }
+        }
+
+        await Promise.all([
+            ...(ownedRoomIds.length > 0
+                ? [
+                      Vote.deleteMany({ roomId: { $in: ownedRoomIds } }),
+                      RoomVisit.deleteMany({ roomId: { $in: ownedRoomIds } }),
+                      ModeratorMessage.deleteMany({ roomId: { $in: ownedRoomIds } }),
+                      RoomRecap.deleteMany({ roomId: { $in: ownedRoomIds } }),
+                  ]
+                : []),
+            RoomModerator.deleteMany(
+                ownedRoomIds.length > 0
+                    ? { $or: [{ userId: user._id }, { roomId: { $in: ownedRoomIds } }] }
+                    : { userId: user._id },
+            ),
+            Crate.deleteMany({ userId: user._id }),
+            CrateTrack.deleteMany({ userId: user._id }),
+            TrackConnection.deleteMany({ userId: user._id }),
+            LibraryImport.deleteMany({ userId: user._id }),
+            Tracklist.deleteMany({ userId: user._id }),
+            DeepInsightsReport.deleteMany({ userId: user._id }),
+        ]);
+
         user.active = false;
         await user.save();
 
-        // clear JWT cookie
+        invalidateLibraryTrendsCache(String(user._id));
+        invalidateAnalyticsSummaryCache(String(user._id));
+        invalidatePublicProfileCache(user.username);
 
+        // clear JWT cookie
         clearAuthToken(res);
 
         return res.status(200).json({
@@ -581,6 +712,48 @@ export const fetchUserHasActiveRoom = async (req: ExpressRequest, res: Response)
  * @feats   Get an array of objects of users' inactive rooms
  */
 
+const INACTIVE_ROOMS_DEFAULT_LIMIT = 20;
+const INACTIVE_ROOMS_MAX_LIMIT = 100;
+
+const parseInactiveRoomsCursor = async (
+    rawCursor: string,
+    userId: mongoose.Types.ObjectId,
+): Promise<{ createdAt?: Date; id: mongoose.Types.ObjectId } | null> => {
+    const trimmed = rawCursor.trim();
+    if (!trimmed) return null;
+
+    const separatorIndex = trimmed.lastIndexOf("_");
+    if (separatorIndex > 0) {
+        const datePart = trimmed.slice(0, separatorIndex);
+        const idPart = trimmed.slice(separatorIndex + 1);
+        const parsedDate = new Date(datePart);
+        if (!Number.isNaN(parsedDate.getTime()) && mongoose.Types.ObjectId.isValid(idPart)) {
+            return {
+                createdAt: parsedDate,
+                id: new mongoose.Types.ObjectId(idPart),
+            };
+        }
+        return null;
+    }
+
+    if (mongoose.Types.ObjectId.isValid(trimmed)) {
+        const cursorId = new mongoose.Types.ObjectId(trimmed);
+        const anchorRoom = await Room.findOne({
+            _id: cursorId,
+            roomCreator: userId,
+            active: false,
+        })
+            .select("_id createdAt")
+            .lean();
+        if (anchorRoom?.createdAt) {
+            return { createdAt: new Date(anchorRoom.createdAt), id: cursorId };
+        }
+        return { id: cursorId };
+    }
+
+    return null;
+};
+
 export const fetchUserInactiveRooms = async (req: ExpressRequest, res: Response) => {
     // Room history is private: only the authenticated user may read their own.
     const userId = req.user!._id;
@@ -592,15 +765,92 @@ export const fetchUserInactiveRooms = async (req: ExpressRequest, res: Response)
         });
     }
 
+    const rawLimit = req.query.limit;
+    const rawCursor = req.query.cursor;
+    const hasLimitParam = rawLimit !== undefined && String(rawLimit).trim() !== "";
+    const hasCursorParam = rawCursor !== undefined && String(rawCursor).trim() !== "";
+    const isPaginated = hasLimitParam || hasCursorParam;
+
     try {
-        const inactiveRooms = await Room.find({ roomCreator: userId, active: false })
-            .select("-roomQr")
-            .lean();
+        let limit = INACTIVE_ROOMS_DEFAULT_LIMIT;
+        const filter: Record<string, unknown> = { roomCreator: userId, active: false };
+
+        if (isPaginated) {
+            if (hasLimitParam) {
+                if (typeof rawLimit !== "string") {
+                    return res.status(400).json({
+                        success: false,
+                        error: "Invalid limit",
+                        message: "Limit must be a positive integer.",
+                    });
+                }
+                const parsedLimit = Number(rawLimit.trim());
+                if (!Number.isFinite(parsedLimit) || parsedLimit < 1) {
+                    return res.status(400).json({
+                        success: false,
+                        error: "Invalid limit",
+                        message: "Limit must be a positive integer.",
+                    });
+                }
+                limit = Math.min(INACTIVE_ROOMS_MAX_LIMIT, Math.floor(parsedLimit));
+            }
+
+            if (hasCursorParam) {
+                if (typeof rawCursor !== "string") {
+                    return res.status(400).json({
+                        success: false,
+                        error: "Invalid cursor",
+                        message: "Cursor is malformed.",
+                    });
+                }
+                const parsedCursor = await parseInactiveRoomsCursor(rawCursor, userId);
+                if (!parsedCursor) {
+                    return res.status(400).json({
+                        success: false,
+                        error: "Invalid cursor",
+                        message: "Cursor is malformed.",
+                    });
+                }
+                if (parsedCursor.createdAt) {
+                    filter.$or = [
+                        { createdAt: { $lt: parsedCursor.createdAt } },
+                        { createdAt: parsedCursor.createdAt, _id: { $lt: parsedCursor.id } },
+                    ];
+                } else {
+                    filter._id = { $lt: parsedCursor.id };
+                }
+            }
+        }
+
+        const rawRooms = isPaginated
+            ? await Room.find(filter)
+                  .select("-roomQr")
+                  .sort({ createdAt: -1, _id: -1 })
+                  .limit(limit + 1)
+                  .lean()
+            : await Room.find(filter).select("-roomQr").lean();
+
+        const hasMore = isPaginated && rawRooms.length > limit;
+        const inactiveRooms = hasMore ? rawRooms.slice(0, limit) : rawRooms;
+        const lastRoom = inactiveRooms[inactiveRooms.length - 1];
+        const nextCursor =
+            hasMore && lastRoom
+                ? `${new Date(lastRoom.createdAt).toISOString()}_${lastRoom._id.toString()}`
+                : null;
 
         if (inactiveRooms.length === 0) {
             return res.status(200).json({
                 success: true,
                 inactiveRooms: [],
+                ...(isPaginated
+                    ? {
+                          pagination: {
+                              limit,
+                              hasMore: false,
+                              nextCursor: null,
+                          },
+                      }
+                    : {}),
             });
         }
 
@@ -636,6 +886,15 @@ export const fetchUserInactiveRooms = async (req: ExpressRequest, res: Response)
         return res.status(200).json({
             success: true,
             inactiveRooms: inactiveRoomsWithPlayRate,
+            ...(isPaginated
+                ? {
+                      pagination: {
+                          limit,
+                          hasMore,
+                          nextCursor,
+                      },
+                  }
+                : {}),
         });
     } catch (err) {
         req.log.error({ err }, "There was an error attempting to fetch a user's inactive rooms");
@@ -691,11 +950,61 @@ export const fetchUserId = async (req: ExpressRequest, res: Response) => {
 
 export const fetchPublicProfile = async (req: ExpressRequest, res: Response) => {
     const { username } = req.params;
+    const normalizedUsername = typeof username === "string" ? username.trim().toLowerCase() : "";
 
     try {
-        const user = await User.findOne({ username }).select("_id username createdAt").lean();
+        const profile = await publicProfileCache.getOrLoad(
+            normalizedUsername,
+            async () => {
+                const user = await User.findOne({ username: normalizedUsername })
+                    .select("_id username createdAt")
+                    .lean();
 
-        if (!user) {
+                if (!user) {
+                    return null;
+                }
+
+                const [summary, activeRoomDoc] = await Promise.all([
+                    fetchAnalyticsSummaryForUser(user._id, {
+                        includeArtists: false,
+                        includeCrateOverlap: false,
+                    }),
+                    Room.findOne({ roomCreator: user._id, active: true })
+                        .select("_id roomName roomCode roomDescription allowExplicit createdAt")
+                        .lean(),
+                ]);
+
+                const activeRoom: PublicProfileActiveRoom | null = activeRoomDoc
+                    ? {
+                          _id: activeRoomDoc._id,
+                          roomName: activeRoomDoc.roomName,
+                          roomCode: activeRoomDoc.roomCode,
+                          roomDescription: activeRoomDoc.roomDescription,
+                          allowExplicit: activeRoomDoc.allowExplicit ?? true,
+                          createdAt: activeRoomDoc.createdAt,
+                      }
+                    : null;
+
+                return {
+                    success: true as const,
+                    user: {
+                        _id: user._id,
+                        username: user.username,
+                        createdAt: user.createdAt,
+                    },
+                    activeRoom,
+                    totals: summary.totals,
+                    songs: {
+                        mostRequested: summary.mostRequestedSongs,
+                        mostPlayed: summary.mostPlayedSongs,
+                        mostUpvoted: summary.mostUpvotedSongs,
+                    },
+                };
+            },
+            { shouldCache: (payload) => payload !== null },
+        );
+
+        if (!profile) {
             return res.status(404).json({
                 success: false,
                 error: "Resource not found",
@@ -703,22 +1012,7 @@ export const fetchPublicProfile = async (req: ExpressRequest, res: Response) => 
             });
         }
 
-        const summary = await fetchAnalyticsSummaryForUser(user._id, { includeArtists: false });
-
-        return res.status(200).json({
-            success: true,
-            user: {
-                _id: user._id,
-                username: user.username,
-                createdAt: user.createdAt,
-            },
-            totals: summary.totals,
-            songs: {
-                mostRequested: summary.mostRequestedSongs,
-                mostPlayed: summary.mostPlayedSongs,
-                mostUpvoted: summary.mostUpvotedSongs,
-            },
-        });
+        return res.status(200).json(profile);
     } catch (err) {
         req.log.error({ err }, "There was an error attempting to fetch a user's public profile");
         return res.status(500).json({

@@ -16,7 +16,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { useState, useEffect, type FormEvent } from 'react';
-import { toast } from 'sonner';
+import { toast } from '@/lib/toast';
 import { useUpdateRoomMutation } from '@/api/rooms';
 import type { Room } from '@/api/types';
 import { useCurrentUser } from '@/api/users';
@@ -67,6 +67,7 @@ export function EditRoomDialog({
   useEffect(() => {
     if (open && user && !isOwner) {
       toast.error('Oops! Edit access denied.', {
+        flaggedTitle: 'Edit access denied',
         description: "You're not authorized to make changes to this room.",
       });
     }
@@ -78,6 +79,7 @@ export function EditRoomDialog({
 
     if (!isOwner) {
       toast.error('Oops! Edit access denied.', {
+        flaggedTitle: 'Edit access denied',
         description: "You're not authorized to make changes to this room.",
       });
       return;
@@ -92,6 +94,7 @@ export function EditRoomDialog({
       });
 
       toast.success('Room updated successfully!', {
+        flaggedTitle: 'Room updated',
         description: 'Your changes have been saved.',
       });
 
@@ -99,7 +102,10 @@ export function EditRoomDialog({
       setOpen(false);
     } catch (err) {
       console.error(err)
-      toast.error("Oops! Something went wrong.", { description: "We're having trouble updating the room, please try again." })
+      toast.error("Oops! Something went wrong.", {
+        flaggedTitle: "Couldn't update room",
+        description: "We're having trouble updating the room, please try again.",
+      })
     }
   };
 

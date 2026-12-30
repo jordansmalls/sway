@@ -11,7 +11,7 @@ import {
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { SpinnerButton } from '../buttons/spinner-button';
-import { toast } from 'sonner';
+import { toast } from '@/lib/toast';
 import { useNavigate } from 'react-router-dom';
 import { getApiErrorMessage } from '@/api/client';
 import { useEndRoomMutation, useRoomDetailsQuery } from '@/api/rooms';
@@ -65,7 +65,10 @@ const EndRoomDialog: React.FC<EndRoomDialogProps> = ({
 
   const handleEndRoom = async () => {
     if (!roomCode && !roomId) {
-      toast.error("Oops! Something went wrong.", { description: "Room code or Room ID is required." })
+      toast.error("Oops! Something went wrong.", {
+        flaggedTitle: "Couldn't end room",
+        description: "Room code or Room ID is required.",
+      })
       return;
     }
 
@@ -79,13 +82,17 @@ const EndRoomDialog: React.FC<EndRoomDialogProps> = ({
       }
 
       if (!resolvedRoomId) {
-        toast.error("Oops! Something went wrong.", { description: "We could not find the room to end, please try again." })
+        toast.error("Oops! Something went wrong.", {
+          flaggedTitle: "Room not found",
+          description: "We could not find the room to end, please try again.",
+        })
         return;
       }
 
       await endRoomMutation.mutateAsync({ roomId: resolvedRoomId });
 
       toast.success('The party is now over!', {
+        flaggedTitle: 'Room ended',
         description:
           demo ? 'Your demo room is closed. Check out the room recap or reset the demo to keep exploring.' : 'Your room is closed to new requests. Check out the room recap or review the tracklist.',
       });

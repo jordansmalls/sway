@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react"
 import { MessageSquare, Send } from "lucide-react"
-import { toast } from "sonner"
+import { toast } from "@/lib/toast"
 
 import { getApiErrorMessage } from "@/api/client"
 import {

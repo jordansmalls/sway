@@ -6,8 +6,10 @@ import {
   Disc3,
   Flame,
   Link2,
+  Loader2,
   Music2,
   RotateCcw,
+  Share2,
 } from "lucide-react"
 
 import type {
@@ -1249,6 +1251,9 @@ interface SummarySlideProps {
   tracklistPath: string
   dashboardPath: string
   onReplay: () => void
+  showShareCard?: boolean
+  onSaveShareCard?: () => void
+  isExportingCard?: boolean
 }
 
 function SummarySlide({
@@ -1258,6 +1263,9 @@ function SummarySlide({
   tracklistPath,
   dashboardPath,
   onReplay,
+  showShareCard = false,
+  onSaveShareCard,
+  isExportingCard = false,
 }: SummarySlideProps) {
   const yearLabel = getRecapYear(recap)
   const heroArtUrl =
@@ -1418,6 +1426,32 @@ function SummarySlide({
 
       {/* Minimal Apple-style action row + centered lowercase brand URL */}
       <div className="recap-stagger-4 flex flex-col items-center gap-2.5 pt-1">
+        {showShareCard && onSaveShareCard && (
+          <button
+            type="button"
+            onClick={onSaveShareCard}
+            disabled={isExportingCard}
+            data-recap-interactive="true"
+            className="inline-flex h-9 cursor-pointer items-center justify-center gap-1.5 rounded-full px-4 text-xs font-semibold transition-opacity hover:opacity-90 active:scale-[0.98] disabled:cursor-wait disabled:opacity-70"
+            style={{
+              backgroundColor: theme.accent,
+              color: theme.accentInk,
+            }}
+          >
+            {isExportingCard ? (
+              <>
+                <Loader2 className="size-3.5 animate-spin" />
+                <span>Creating Card...</span>
+              </>
+            ) : (
+              <>
+                <Share2 className="size-3.5" strokeWidth={2.2} />
+                <span>Save / Share Card</span>
+              </>
+            )}
+          </button>
+        )}
+
         <div
           className="flex items-center justify-center gap-1.5"
           data-recap-interactive="true"
@@ -1484,6 +1518,9 @@ export interface RecapSlideViewProps {
   tracklistPath: string
   dashboardPath: string
   onReplay: () => void
+  showShareCard?: boolean
+  onSaveShareCard?: () => void
+  isExportingCard?: boolean
 }
 
 export function RecapSlideView({
@@ -1495,6 +1532,9 @@ export function RecapSlideView({
   tracklistPath,
   dashboardPath,
   onReplay,
+  showShareCard = false,
+  onSaveShareCard,
+  isExportingCard = false,
 }: RecapSlideViewProps) {
   switch (slideId) {
     case "intro":
@@ -1545,6 +1585,9 @@ export function RecapSlideView({
           tracklistPath={tracklistPath}
           dashboardPath={dashboardPath}
           onReplay={onReplay}
+          showShareCard={showShareCard}
+          onSaveShareCard={onSaveShareCard}
+          isExportingCard={isExportingCard}
         />
       )
   }

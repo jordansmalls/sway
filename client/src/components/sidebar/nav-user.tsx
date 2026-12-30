@@ -37,7 +37,7 @@ import {
 } from '@/components/ui/sidebar';
 import { useNavigate } from 'react-router-dom';
 import { useLogoutMutation } from '@/api/auth';
-import { toast } from 'sonner';
+import { toast } from '@/lib/toast';
 
 import { useTheme } from '../theme/theme-provider';
 
@@ -97,6 +97,7 @@ export function NavUser({
     } catch (err) {
       console.error('There was an error attempting to log out:', err);
       toast.error('Oops! Something went wrong.', {
+        flaggedTitle: "Couldn't sign out",
         description: "We're having trouble logging you out, please try again.",
       });
       setIsLoggingOut(false);

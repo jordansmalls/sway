@@ -18,7 +18,7 @@ import { cn } from '@/lib/utils';
 import { formatTimeOfDay } from '@/lib/format';
 import { AnimatedList } from '@/registry/magicui/animated-list';
 import { ExplicitBadge } from './explicit-badge';
-import { toast } from 'sonner';
+import { toast } from '@/lib/toast';
 import { getApiErrorMessage } from '@/api/client';
 import { useDemoSession } from '@/components/demo/demo-context';
 import { useRoomDetailsQuery } from '@/api/rooms';
@@ -533,7 +533,13 @@ const RequestListAdmin: React.FC = () => {
         requestId: noteTarget._id,
         boothNote: noteDraft.trim() || null,
       });
-      toast.success(noteDraft.trim() ? 'Booth note saved' : 'Booth note cleared');
+      const hasNote = Boolean(noteDraft.trim());
+      toast.success(hasNote ? 'Booth note saved' : 'Booth note cleared', {
+        description: hasNote
+          ? `Private note updated for ${noteTarget.track.title}.`
+          : `Private note removed from ${noteTarget.track.title}.`,
+        flagGatedDescription: true,
+      });
       setNoteTarget(null);
     } catch (error) {
       toast.error("Couldn't save booth note", {
@@ -743,23 +749,30 @@ const RequestListAdmin: React.FC = () => {
         ) : (
           <ScrollArea className="h-[min(700px,calc(100dvh-10rem))] min-h-[420px] w-full rounded-xl border bg-background">
             <AnimatedList key={activeTab} delay={60}>
-              {visibleRequests.map((request, index) => (
-                <AdminRequestRow
-                  key={request._id}
-                  request={request}
-                  index={index}
-                  statusLabel={getQueueStatusLabel(request, firstPendingId)}
-                  crateMatch={libraryMatchQuery.data?.matches[request._id]}
-                  hasLibrary={Boolean(!demo && libraryMatchQuery.data?.hasLibrary)}
-                  onMarkAsPlaying={handleMarkAsPlaying}
-                  onMarkAsPlayed={handleMarkAsPlayed}
-                  onDeleteRequest={handleDeleteRequest}
-                  onToggleFlag={handleToggleFlag}
-                  onEditNote={handleOpenNoteDialog}
-                  showBoothTools={modsEnabled}
-                  actionPending={pendingIds.has(request._id)}
-                />
-              ))}
+              {visibleRequests.map((request, index) => {
+                const crateMatch = libraryMatchQuery.data?.matches[request._id];
+                return (
+                  <AdminRequestRow
+                    key={request._id}
+                    request={request}
+                    index={index}
+                    statusLabel={getQueueStatusLabel(request, firstPendingId)}
+                    crateMatch={crateMatch}
+                    hasLibrary={Boolean(
+                      !demo &&
+                        libraryMatchQuery.data?.hasLibrary &&
+                        crateMatch !== undefined
+                    )}
+                    onMarkAsPlaying={handleMarkAsPlaying}
+                    onMarkAsPlayed={handleMarkAsPlayed}
+                    onDeleteRequest={handleDeleteRequest}
+                    onToggleFlag={handleToggleFlag}
+                    onEditNote={handleOpenNoteDialog}
+                    showBoothTools={modsEnabled}
+                    actionPending={pendingIds.has(request._id)}
+                  />
+                );
+              })}
             </AnimatedList>
           </ScrollArea>
         )}

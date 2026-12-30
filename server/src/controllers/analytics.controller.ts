@@ -3,9 +3,44 @@ import User from "../models/user.model";
 import Room from "../models/room.model";
 import Request from "../models/request.model";
 import Vote from "../models/vote.model";
+import CrateTrack from "../models/crate-track.model";
 import { getLiveGuestCount } from "../services/room-presence";
+import {
+    computeCrateOverlapForPlayedTracks,
+    filterTracksMissingFromLibrary,
+    type CrateOverlapSummary,
+} from "../services/library-import.service";
+import { TtlCache } from "../utils/ttl-cache";
 import { fetchMostPlayedTracks } from "./global.controller";
 import { popularTracks } from "../utils/popular.tracks";
+
+const ANALYTICS_SUMMARY_CACHE_TTL_MS = 60_000;
+const ANALYTICS_SUMMARY_CACHE_MAX_ENTRIES = 500;
+const ANALYTICS_OVERVIEW_CACHE_TTL_MS = 60_000;
+const ANALYTICS_OVERVIEW_CACHE_MAX_ENTRIES = 500;
+
+const analyticsSummaryCache = new TtlCache<string, AnalyticsSummaryData>({
+    maxEntries: ANALYTICS_SUMMARY_CACHE_MAX_ENTRIES,
+    ttlMs: ANALYTICS_SUMMARY_CACHE_TTL_MS,
+    bypassInTest: true,
+});
+
+const analyticsOverviewCache = new TtlCache<string, AnalyticsOverviewData>({
+    maxEntries: ANALYTICS_OVERVIEW_CACHE_MAX_ENTRIES,
+    ttlMs: ANALYTICS_OVERVIEW_CACHE_TTL_MS,
+    bypassInTest: true,
+});
+
+export const invalidateAnalyticsSummaryCache = (userId: mongoose.Types.ObjectId | string) => {
+    const prefix = `${String(userId)}:`;
+    analyticsSummaryCache.deleteByPrefix(prefix);
+    analyticsOverviewCache.deleteByPrefix(prefix);
+};
+
+export const clearAnalyticsSummaryCache = () => {
+    analyticsSummaryCache.clear();
+    analyticsOverviewCache.clear();
+};
 
 const validateAnalyticsUser = async (userId: string, authenticatedUser?: any): Promise<any> => {
     if (!userId || !mongoose.Types.ObjectId.isValid(userId)) {
@@ -299,12 +334,18 @@ const aggregateSongsForUser = async (userId: any, match: any, sort: any, limit =
     ]);
 };
 
+export interface AnalyticsSummaryTotals {
+    roomsHosted: number;
+    requestsReceived: number;
+    requestsPlayed: number;
+    totalDurationMs: number;
+    totalMinutesPlayed: number;
+    trackedPlayedCount: number;
+    crateOverlap?: CrateOverlapSummary;
+}
+
 export interface AnalyticsSummaryData {
-    totals: {
-        roomsHosted: number;
-        requestsReceived: number;
-        requestsPlayed: number;
-    };
+    totals: AnalyticsSummaryTotals;
     mostPlayedArtists: Array<{ artist: string; playCount: number }>;
     mostRequestedSongs: any[];
     mostPlayedSongs: any[];
@@ -313,18 +354,45 @@ export interface AnalyticsSummaryData {
 
 export const fetchAnalyticsSummaryForUser = async (
     userId: mongoose.Types.ObjectId | string,
-    options: { includeArtists?: boolean } = {},
+    options: { includeArtists?: boolean; includeCrateOverlap?: boolean } = {},
 ): Promise<AnalyticsSummaryData> => {
-    const { includeArtists = true } = options;
+    const { includeArtists = true, includeCrateOverlap = includeArtists } = options;
+    const cacheKey = `${String(userId)}:${includeArtists ? "1" : "0"}${
+        includeCrateOverlap !== includeArtists ? `:${includeCrateOverlap ? "1" : "0"}` : ""
+    }`;
+
+    return analyticsSummaryCache.getOrLoad(cacheKey, () =>
+        computeAnalyticsSummaryForUser(userId, { includeArtists, includeCrateOverlap }),
+    );
+};
+
+const computeAnalyticsSummaryForUser = async (
+    userId: mongoose.Types.ObjectId | string,
+    options: { includeArtists: boolean; includeCrateOverlap: boolean },
+): Promise<AnalyticsSummaryData> => {
+    const { includeArtists, includeCrateOverlap } = options;
     const roomIds = await fetchUserRoomIds(userId);
     const roomsHosted = roomIds.length;
 
     if (!roomsHosted) {
+        const crateOverlap = includeCrateOverlap
+            ? {
+                  hasLibrary: Boolean(await CrateTrack.exists({ userId })),
+                  matchedPlayedCount: 0,
+                  totalPlayedCount: 0,
+                  percentage: null,
+              }
+            : undefined;
+
         return {
             totals: {
                 roomsHosted: 0,
                 requestsReceived: 0,
                 requestsPlayed: 0,
+                totalDurationMs: 0,
+                totalMinutesPlayed: 0,
+                trackedPlayedCount: 0,
+                ...(crateOverlap ? { crateOverlap } : {}),
             },
             mostPlayedArtists: [],
             mostRequestedSongs: [],
@@ -332,6 +400,14 @@ export const fetchAnalyticsSummaryForUser = async (
             mostUpvotedSongs: [],
         };
     }
+
+    const validPlayedDurationCondition = {
+        $and: [
+            { $eq: ["$status", "played"] },
+            { $isNumber: "$track.durationMs" },
+            { $gt: ["$track.durationMs", 0] },
+        ],
+    };
 
     const facetStages: Record<string, any[]> = {
         totals: [
@@ -341,6 +417,16 @@ export const fetchAnalyticsSummaryForUser = async (
                     requestsReceived: { $sum: 1 },
                     requestsPlayed: {
                         $sum: { $cond: [{ $eq: ["$status", "played"] }, 1, 0] },
+                    },
+                    totalDurationMs: {
+                        $sum: {
+                            $cond: [validPlayedDurationCondition, "$track.durationMs", 0],
+                        },
+                    },
+                    trackedPlayedCount: {
+                        $sum: {
+                            $cond: [validPlayedDurationCondition, 1, 0],
+                        },
                     },
                 },
             },
@@ -387,18 +473,60 @@ export const fetchAnalyticsSummaryForUser = async (
         ];
     }
 
-    const [result] = await Request.aggregate([
-        { $match: { roomId: { $in: roomIds } } },
-        { $facet: facetStages },
+    if (includeCrateOverlap) {
+        facetStages.playedTrackPairs = [
+            { $match: { status: "played" } },
+            {
+                $group: {
+                    _id: {
+                        title: "$track.title",
+                        artist: "$track.artist",
+                    },
+                    playCount: { $sum: 1 },
+                },
+            },
+            {
+                $project: {
+                    _id: 0,
+                    title: "$_id.title",
+                    artist: "$_id.artist",
+                    playCount: 1,
+                },
+            },
+        ];
+    }
+
+    const [aggregateRows, hasLibraryDoc] = await Promise.all([
+        Request.aggregate([
+            { $match: { roomId: { $in: roomIds } } },
+            { $facet: facetStages },
+        ]),
+        includeCrateOverlap ? CrateTrack.exists({ userId }) : Promise.resolve(null),
     ]);
 
+    const result = aggregateRows[0];
     const totalsRow = result?.totals?.[0];
+    const totalDurationMs = Math.round(Number(totalsRow?.totalDurationMs ?? 0));
+    const totalMinutesPlayed = Math.round(totalDurationMs / 60_000);
+    const trackedPlayedCount = Number(totalsRow?.trackedPlayedCount ?? 0);
+
+    const crateOverlap = includeCrateOverlap
+        ? await computeCrateOverlapForPlayedTracks(
+              userId,
+              result?.playedTrackPairs ?? [],
+              { precheckedHasLibrary: Boolean(hasLibraryDoc) },
+          )
+        : undefined;
 
     return {
         totals: {
             roomsHosted,
             requestsReceived: totalsRow?.requestsReceived ?? 0,
             requestsPlayed: totalsRow?.requestsPlayed ?? 0,
+            totalDurationMs,
+            totalMinutesPlayed,
+            trackedPlayedCount,
+            ...(crateOverlap ? { crateOverlap } : {}),
         },
         mostPlayedArtists: result?.mostPlayedArtists ?? [],
         mostRequestedSongs: result?.mostRequestedSongs ?? [],
@@ -744,6 +872,397 @@ export const roomAttendance = async (req: any, res: any) => {
             success: false,
             error: "Internal Server Error",
             message: "We're having trouble loading room attendance analytics, please try again soon.",
+        });
+    }
+};
+
+export type AnalyticsOverviewRange = "7d" | "30d" | "90d" | "all";
+
+export interface AnalyticsOverviewMetrics {
+    totalRooms: number;
+    totalRequests: number;
+    totalPlayedRequests: number;
+    totalVotes: number;
+    playRate: number;
+    totalMinutesPlayed: number;
+}
+
+export interface AnalyticsMetricDelta {
+    current: number;
+    previous: number;
+    change: number;
+    percentChange: number | null;
+}
+
+export interface AnalyticsOverviewDeltas {
+    rooms: AnalyticsMetricDelta;
+    requests: AnalyticsMetricDelta;
+    playedRequests: AnalyticsMetricDelta;
+    votes: AnalyticsMetricDelta;
+    minutesPlayed: AnalyticsMetricDelta;
+}
+
+export interface AnalyticsOverviewData {
+    range: AnalyticsOverviewRange;
+    period: {
+        start: string | null;
+        end: string;
+        previousStart: string | null;
+        previousEnd: string | null;
+    };
+    current: AnalyticsOverviewMetrics;
+    previous: AnalyticsOverviewMetrics | null;
+    deltas: AnalyticsOverviewDeltas | null;
+}
+
+const OVERVIEW_RANGE_DAYS: Record<Exclude<AnalyticsOverviewRange, "all">, number> = {
+    "7d": 7,
+    "30d": 30,
+    "90d": 90,
+};
+
+const VALID_OVERVIEW_RANGES = new Set<AnalyticsOverviewRange>(["7d", "30d", "90d", "all"]);
+const CRATE_GAPS_LIMIT = 50;
+
+const authorizePrivateAnalyticsUser = async (
+    req: any,
+    userId: string,
+): Promise<{ status?: number; body?: any; user?: { _id: any } }> => {
+    if (!userId || !mongoose.Types.ObjectId.isValid(userId)) {
+        return {
+            status: 400,
+            body: {
+                success: false,
+                error: "Invalid Credentials: invalid user ID",
+                message: "We're having trouble, please try again.",
+            },
+        };
+    }
+
+    if (req.user._id.toString() === userId) {
+        return { user: { _id: req.user._id } };
+    }
+
+    if (!req.user.admin) {
+        return {
+            status: 403,
+            body: {
+                success: false,
+                error: "Forbidden: not authorized",
+                message: "You are not authorized to view these analytics.",
+            },
+        };
+    }
+
+    return validateAnalyticsUser(userId, req.user);
+};
+
+const buildOverviewMetrics = (
+    totalRooms: number,
+    row?: {
+        totalRequests?: number;
+        totalPlayedRequests?: number;
+        totalVotes?: number;
+        totalDurationMs?: number;
+    },
+): AnalyticsOverviewMetrics => {
+    const totalRequests = Number(row?.totalRequests ?? 0);
+    const totalPlayedRequests = Number(row?.totalPlayedRequests ?? 0);
+    const totalVotes = Number(row?.totalVotes ?? 0);
+    const totalDurationMs = Math.round(Number(row?.totalDurationMs ?? 0));
+    const totalMinutesPlayed = Math.round(totalDurationMs / 60_000);
+    const playRate =
+        totalRequests > 0 ? Math.round((totalPlayedRequests / totalRequests) * 1000) / 10 : 0;
+
+    return {
+        totalRooms,
+        totalRequests,
+        totalPlayedRequests,
+        totalVotes,
+        playRate,
+        totalMinutesPlayed,
+    };
+};
+
+const buildMetricDelta = (current: number, previous: number): AnalyticsMetricDelta => {
+    const change = current - previous;
+    const percentChange =
+        previous > 0 ? Math.round((change / previous) * 1000) / 10 : null;
+    return {
+        current,
+        previous,
+        change,
+        percentChange,
+    };
+};
+
+const computeAnalyticsOverviewForUser = async (
+    userId: mongoose.Types.ObjectId | string,
+    range: AnalyticsOverviewRange,
+): Promise<AnalyticsOverviewData> => {
+    const now = new Date();
+    const rooms = await Room.find({ roomCreator: userId }).select("_id createdAt").lean();
+    const roomIds = rooms.map((room) => room._id);
+
+    const validPlayedDurationCondition = {
+        $and: [
+            { $eq: ["$status", "played"] },
+            { $isNumber: "$track.durationMs" },
+            { $gt: ["$track.durationMs", 0] },
+        ],
+    };
+
+    const overviewGroupStage = {
+        $group: {
+            _id: null,
+            totalRequests: { $sum: 1 },
+            totalPlayedRequests: {
+                $sum: { $cond: [{ $eq: ["$status", "played"] }, 1, 0] },
+            },
+            totalVotes: { $sum: { $ifNull: ["$votes", 0] } },
+            totalDurationMs: {
+                $sum: { $cond: [validPlayedDurationCondition, "$track.durationMs", 0] },
+            },
+        },
+    };
+
+    if (range === "all") {
+        const rows = roomIds.length
+            ? await Request.aggregate([
+                  { $match: { roomId: { $in: roomIds } } },
+                  overviewGroupStage,
+              ])
+            : [];
+
+        return {
+            range,
+            period: {
+                start: null,
+                end: now.toISOString(),
+                previousStart: null,
+                previousEnd: null,
+            },
+            current: buildOverviewMetrics(rooms.length, rows[0]),
+            previous: null,
+            deltas: null,
+        };
+    }
+
+    const periodMs = OVERVIEW_RANGE_DAYS[range] * 86_400_000;
+    const currentEnd = now;
+    const currentStart = new Date(currentEnd.getTime() - periodMs);
+    const previousStart = new Date(currentStart.getTime() - periodMs);
+    const previousEnd = currentStart;
+
+    let currentRooms = 0;
+    let previousRooms = 0;
+    for (const room of rooms) {
+        const createdMs = new Date(room.createdAt).getTime();
+        if (createdMs >= currentStart.getTime() && createdMs <= currentEnd.getTime()) {
+            currentRooms += 1;
+        } else if (createdMs >= previousStart.getTime() && createdMs < currentStart.getTime()) {
+            previousRooms += 1;
+        }
+    }
+
+    let currentRow: any;
+    let previousRow: any;
+
+    if (roomIds.length > 0) {
+        const faceted = await Request.aggregate([
+            {
+                $match: {
+                    roomId: { $in: roomIds },
+                    createdAt: { $gte: previousStart, $lte: currentEnd },
+                },
+            },
+            {
+                $facet: {
+                    current: [
+                        { $match: { createdAt: { $gte: currentStart } } },
+                        overviewGroupStage,
+                    ],
+                    previous: [
+                        { $match: { createdAt: { $lt: currentStart } } },
+                        overviewGroupStage,
+                    ],
+                },
+            },
+        ]);
+        currentRow = faceted[0]?.current?.[0];
+        previousRow = faceted[0]?.previous?.[0];
+    }
+
+    const current = buildOverviewMetrics(currentRooms, currentRow);
+    const previous = buildOverviewMetrics(previousRooms, previousRow);
+
+    return {
+        range,
+        period: {
+            start: currentStart.toISOString(),
+            end: currentEnd.toISOString(),
+            previousStart: previousStart.toISOString(),
+            previousEnd: previousEnd.toISOString(),
+        },
+        current,
+        previous,
+        deltas: {
+            rooms: buildMetricDelta(current.totalRooms, previous.totalRooms),
+            requests: buildMetricDelta(current.totalRequests, previous.totalRequests),
+            playedRequests: buildMetricDelta(
+                current.totalPlayedRequests,
+                previous.totalPlayedRequests,
+            ),
+            votes: buildMetricDelta(current.totalVotes, previous.totalVotes),
+            minutesPlayed: buildMetricDelta(
+                current.totalMinutesPlayed,
+                previous.totalMinutesPlayed,
+            ),
+        },
+    };
+};
+
+/**
+ * @desc    Unified analytics overview with period-over-period deltas
+ * @route   GET /api/analytics/:userId/overview?range=7d|30d|90d|all
+ * @access  PRIVATE
+ */
+export const analyticsOverview = async (req: any, res: any) => {
+    const { userId } = req.params;
+
+    try {
+        const auth = await authorizePrivateAnalyticsUser(req, userId);
+        if (auth.status) {
+            return res.status(auth.status).json(auth.body);
+        }
+
+        const rawRange = req.query.range;
+        let range: AnalyticsOverviewRange;
+        if (rawRange === undefined || rawRange === "") {
+            range = "30d";
+        } else if (
+            typeof rawRange === "string" &&
+            VALID_OVERVIEW_RANGES.has(rawRange as AnalyticsOverviewRange)
+        ) {
+            range = rawRange as AnalyticsOverviewRange;
+        } else {
+            return res.status(400).json({
+                success: false,
+                error: "Invalid range",
+                message: "Range must be one of: 7d, 30d, 90d, or all.",
+            });
+        }
+
+        const targetUserId = auth.user!._id;
+        const cacheKey = `${String(targetUserId)}:${range}`;
+        const overview = await analyticsOverviewCache.getOrLoad(cacheKey, () =>
+            computeAnalyticsOverviewForUser(targetUserId, range),
+        );
+
+        return res.status(200).json({
+            success: true,
+            ...overview,
+        });
+    } catch (err) {
+        req.log.error({ err }, "There was an error fetching analytics overview");
+        return res.status(500).json({
+            success: false,
+            error: "Internal Server Error",
+            message: "We're having trouble loading analytics overview, please try again soon.",
+        });
+    }
+};
+
+/**
+ * @desc    Top requested/played tracks across a DJ's rooms missing from their imported library
+ * @route   GET /api/analytics/:userId/crate-gaps
+ * @access  PRIVATE
+ */
+export const crateGaps = async (req: any, res: any) => {
+    const { userId } = req.params;
+
+    try {
+        const auth = await authorizePrivateAnalyticsUser(req, userId);
+        if (auth.status) {
+            return res.status(auth.status).json(auth.body);
+        }
+
+        const targetUserId = auth.user!._id;
+        const [roomIds, hasLibraryDoc] = await Promise.all([
+            fetchUserRoomIds(targetUserId),
+            CrateTrack.exists({ userId: targetUserId }),
+        ]);
+
+        const hasLibrary = Boolean(hasLibraryDoc);
+
+        if (!roomIds.length) {
+            return res.status(200).json({
+                success: true,
+                hasLibrary,
+                totalUniqueTracks: 0,
+                missingCount: 0,
+                gaps: [],
+            });
+        }
+
+        const aggregatedTracks = await Request.aggregate<{
+            spotifyTrackId: string;
+            title: string;
+            artist: string;
+            albumImage: string | null;
+            requestCount: number;
+            playedCount: number;
+            totalVotes: number;
+            lastRequestedAt: Date;
+        }>([
+            { $match: { roomId: { $in: roomIds } } },
+            {
+                $group: {
+                    _id: "$track.spotifyTrackId",
+                    title: { $first: "$track.title" },
+                    artist: { $first: "$track.artist" },
+                    albumImage: { $first: "$track.albumArtUrl" },
+                    requestCount: { $sum: 1 },
+                    playedCount: {
+                        $sum: { $cond: [{ $eq: ["$status", "played"] }, 1, 0] },
+                    },
+                    totalVotes: { $sum: { $ifNull: ["$votes", 0] } },
+                    lastRequestedAt: { $max: "$createdAt" },
+                },
+            },
+            { $sort: { requestCount: -1, totalVotes: -1, lastRequestedAt: -1, title: 1 } },
+            {
+                $project: {
+                    _id: 0,
+                    spotifyTrackId: "$_id",
+                    title: 1,
+                    artist: 1,
+                    albumImage: { $ifNull: ["$albumImage", null] },
+                    requestCount: 1,
+                    playedCount: 1,
+                    totalVotes: 1,
+                    lastRequestedAt: 1,
+                },
+            },
+        ]);
+
+        const result = await filterTracksMissingFromLibrary(targetUserId, aggregatedTracks, {
+            precheckedHasLibrary: hasLibrary,
+        });
+
+        return res.status(200).json({
+            success: true,
+            hasLibrary: result.hasLibrary,
+            totalUniqueTracks: aggregatedTracks.length,
+            missingCount: result.missing.length,
+            gaps: result.missing.slice(0, CRATE_GAPS_LIMIT),
+        });
+    } catch (err) {
+        req.log.error({ err }, "There was an error fetching crate gaps");
+        return res.status(500).json({
+            success: false,
+            error: "Internal Server Error",
+            message: "We're having trouble loading crate gaps, please try again soon.",
         });
     }
 };

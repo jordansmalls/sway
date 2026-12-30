@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useEffectEvent, useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
-import { toast } from "sonner"
+import { toast } from "@/lib/toast"
 
 import { appendModeratorMessageToCache, moderatorKeys } from "@/api/moderators"
 import { patchRequestBoothMetaInCache } from "@/api/requests"

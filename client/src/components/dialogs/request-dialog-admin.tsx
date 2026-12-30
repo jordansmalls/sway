@@ -12,7 +12,7 @@ import {
   DialogTitle,
   DialogTrigger,
 } from '@/components/ui/dialog';
-import { toast } from 'sonner';
+import { toast } from '@/lib/toast';
 import { SpinnerButton } from '../buttons/spinner-button';
 import { ExplicitBadge } from '../rooms/explicit-badge';
 import SpotifySearch, { type SpotifySearchTrack } from '../rooms/spotify-search';
@@ -70,6 +70,7 @@ const RequestDialogAdmin = ({
 
     } catch (err) {
       toast.error("Oops! Your request couldn't be processed.", {
+        flaggedTitle: "Couldn't add track",
         description: getApiErrorMessage(err, 'Please try again in a moment.'),
       });
     }

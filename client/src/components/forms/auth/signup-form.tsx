@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { toast } from 'sonner';
+import { toast } from '@/lib/toast';
 import { useEmailAvailabilityQuery, useSignupMutation } from '@/api/auth';
 import { getApiErrorMessage } from '@/api/client';
 import { useDebouncedValue } from '@/hooks/use-debounced-value';

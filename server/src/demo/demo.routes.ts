@@ -22,6 +22,102 @@ import { enrichLog, trackEvent } from "../config/logger";
 export const DEMO_LIFETIME_MS = 30 * 60_000;
 export const hashDemoToken = (token: string) => createHash("sha256").update(token).digest("hex");
 const fail = (res: Response, status: number, message: string) => res.status(status).json({ success: false, message });
+
+type DemoLibraryMatchEntry = {
+    inCrate: boolean;
+    bpm: number | null;
+    camelotKey: string | null;
+    musicalKey: string | null;
+    genre: string | null;
+    crateNames: string[];
+};
+
+const DEMO_CURATED_CRATE_MATCHES: Record<string, Omit<DemoLibraryMatchEntry, "inCrate">> = {
+    "dtmf::bad bunny": { bpm: 126, camelotKey: "8A", musicalKey: "Am", genre: "Reggaeton", crateNames: ["Latin Heat", "Peak Hour"] },
+    "the color violet::tory lanez": { bpm: 105, camelotKey: "6A", musicalKey: "Gm", genre: "Synth R&B", crateNames: ["Late Night", "Warm Up"] },
+    "free your mind::prospa, cloonee, sybil": { bpm: 128, camelotKey: "9A", musicalKey: "Em", genre: "Tech House", crateNames: ["Club House", "Peak Hour"] },
+    "free mind::tems": { bpm: 94, camelotKey: "7A", musicalKey: "Dm", genre: "Afrobeats", crateNames: ["Warm Up"] },
+    "dancing queen::abba": { bpm: 101, camelotKey: "11B", musicalKey: "A", genre: "Disco", crateNames: ["Classics", "Crowd Pleasers"] },
+    "get lucky (feat. pharrell williams and nile rodgers)::daft punk, pharrell williams, nile rodgers": { bpm: 116, camelotKey: "10A", musicalKey: "Bm", genre: "Nu-Disco", crateNames: ["Classics", "Peak Hour"] },
+    "houdini::dua lipa": { bpm: 117, camelotKey: "7A", musicalKey: "Dm", genre: "Dance Pop", crateNames: ["Peak Hour"] },
+    "around the world::daft punk": { bpm: 121, camelotKey: "8A", musicalKey: "Am", genre: "French House", crateNames: ["Classics"] },
+    "one more time::daft punk": { bpm: 123, camelotKey: "10B", musicalKey: "D", genre: "French House", crateNames: ["Classics", "Peak Hour"] },
+    "levitating::dua lipa": { bpm: 103, camelotKey: "10A", musicalKey: "Bm", genre: "Disco Pop", crateNames: ["Peak Hour", "Warm Up"] },
+    "don't start now::dua lipa": { bpm: 124, camelotKey: "10A", musicalKey: "Bm", genre: "Nu-Disco", crateNames: ["Peak Hour", "Warm Up"] },
+    "starboy::the weeknd, daft punk": { bpm: 93, camelotKey: "8A", musicalKey: "Am", genre: "R&B", crateNames: ["Warm Up"] },
+    "espresso::sabrina carpenter": { bpm: 104, camelotKey: "8A", musicalKey: "Am", genre: "Pop", crateNames: ["Peak Hour", "Warm Up"] },
+    "billie jean::michael jackson": { bpm: 117, camelotKey: "11A", musicalKey: "F#m", genre: "Disco", crateNames: ["Classics", "Crowd Pleasers"] },
+    "tití me preguntó::bad bunny": { bpm: 107, camelotKey: "4A", musicalKey: "Fm", genre: "Reggaeton", crateNames: ["Latin Heat", "Peak Hour"] },
+};
+
+const DEMO_CAMELOT_KEYS: ReadonlyArray<readonly [string, string]> = [
+    ["8A", "Am"],
+    ["9A", "Em"],
+    ["10A", "Bm"],
+    ["11A", "F#m"],
+    ["7A", "Dm"],
+    ["6A", "Gm"],
+    ["8B", "C"],
+    ["9B", "G"],
+    ["10B", "D"],
+    ["11B", "A"],
+    ["5A", "Cm"],
+    ["4A", "Fm"],
+];
+
+const DEMO_GENRES = ["House", "Club Pop", "Nu-Disco", "R&B", "Hip-Hop", "Afrobeats", "Dance Pop"] as const;
+const DEMO_CRATE_POOL = ["Peak Hour", "Warm Up", "Classics", "Late Night", "Crowd Pleasers"] as const;
+
+function buildDemoLibraryMatch(title: string, artist: string): DemoLibraryMatchEntry {
+    const normalizedTitle = title.trim().toLowerCase();
+    const normalizedArtist = artist.trim().toLowerCase();
+    const curatedKey = `${normalizedTitle}::${normalizedArtist}`;
+    const curated = DEMO_CURATED_CRATE_MATCHES[curatedKey];
+    if (curated) {
+        return {
+            inCrate: true,
+            bpm: curated.bpm,
+            camelotKey: curated.camelotKey,
+            musicalKey: curated.musicalKey,
+            genre: curated.genre,
+            crateNames: [...curated.crateNames],
+        };
+    }
+
+    const digest = createHash("sha256").update(curatedKey).digest();
+    const h0 = digest.readUInt32BE(0);
+    const h1 = digest.readUInt32BE(4);
+    const h2 = digest.readUInt32BE(8);
+
+    // Deterministically match ~60% of arbitrary tracks so the demo displays both matched and unmatched badges.
+    if (h0 % 5 >= 3) {
+        return {
+            inCrate: false,
+            bpm: null,
+            camelotKey: null,
+            musicalKey: null,
+            genre: null,
+            crateNames: [],
+        };
+    }
+
+    const keyPair = DEMO_CAMELOT_KEYS[h1 % DEMO_CAMELOT_KEYS.length]!;
+    const primaryCrate = DEMO_CRATE_POOL[h2 % DEMO_CRATE_POOL.length]!;
+    const crateSet = new Set<string>([primaryCrate]);
+    if (h0 % 2 === 0) {
+        const secondaryCrate = DEMO_CRATE_POOL[(h2 + 1 + (h1 % (DEMO_CRATE_POOL.length - 1))) % DEMO_CRATE_POOL.length]!;
+        crateSet.add(secondaryCrate);
+    }
+
+    return {
+        inCrate: true,
+        bpm: 96 + (h1 % 35),
+        camelotKey: keyPair[0],
+        musicalKey: keyPair[1],
+        genre: DEMO_GENRES[h2 % DEMO_GENRES.length]!,
+        crateNames: Array.from(crateSet).sort((a, b) => a.localeCompare(b)),
+    };
+}
 const limiter = (windowMs: number, limit: number, extra: Partial<Options> = {}) => rateLimit({
     windowMs, limit, standardHeaders: "draft-8", legacyHeaders: false,
     message: { success: false, message: "Too many demo requests. Please try again shortly." }, ...extra,
@@ -259,6 +355,49 @@ demoRouter.use("/api", async (req, res) => {
         room.updatedAt = new Date().toISOString();
         if (await save(session, res)) return ok({ updatedRoom: room });
         return;
+    }
+    if (req.method === "POST" && path === "/library/match") {
+        const rawTracks = body.tracks;
+        if (!Array.isArray(rawTracks)) {
+            return res.status(400).json({
+                success: false,
+                error: "Validation Error",
+                message: "tracks must be an array.",
+            });
+        }
+        if (rawTracks.length > 100) {
+            return res.status(400).json({
+                success: false,
+                error: "Validation Error",
+                message: "At most 100 tracks can be matched per request.",
+            });
+        }
+
+        const matches: Record<string, DemoLibraryMatchEntry> = {};
+        for (let index = 0; index < rawTracks.length; index++) {
+            const item = rawTracks[index];
+            if (!item || typeof item !== "object" || Array.isArray(item)) {
+                return res.status(400).json({
+                    success: false,
+                    error: "Validation Error",
+                    message: `Track query at index ${index} must be an object.`,
+                });
+            }
+            const obj = item as Record<string, unknown>;
+            const id = typeof obj.id === "string" ? obj.id.trim() : "";
+            const title = typeof obj.title === "string" ? obj.title.trim() : "";
+            const artist = typeof obj.artist === "string" ? obj.artist.trim() : "";
+            if (!id || !title) {
+                return res.status(400).json({
+                    success: false,
+                    error: "Validation Error",
+                    message: `Track query at index ${index} must include non-empty id and title.`,
+                });
+            }
+            matches[id] = buildDemoLibraryMatch(title, artist || "Unknown Artist");
+        }
+
+        return ok({ hasLibrary: true, matches });
     }
     if (req.method === "POST" && path === "/spotify/vibe-search") {
         const rawPrompt = body.prompt;

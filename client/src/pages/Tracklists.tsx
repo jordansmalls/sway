@@ -1,6 +1,6 @@
 import * as React from "react"
 import { AlertCircle, ArrowRight, Layers, ListMusic, Plus, RefreshCw, Search } from "lucide-react"
-import { toast } from "sonner"
+import { toast } from "@/lib/toast"
 
 import { getApiErrorMessage } from "@/api/client"
 import {
@@ -83,7 +83,12 @@ export default function Tracklists() {
     setPendingVisibilityIds((current) => new Set(current).add(item._id))
     try {
       await updateMutation.mutateAsync({ tracklistId: item._id, visibility: isPublic ? "public" : "private" })
-      toast.success(isPublic ? "Tracklist is public" : "Tracklist is private")
+      toast.success(isPublic ? "Tracklist is public" : "Tracklist is private", {
+        description: isPublic
+          ? `"${item.title}" is now visible to everyone on Sway.`
+          : `"${item.title}" is now only visible to you.`,
+        flagGatedDescription: true,
+      })
     } catch (error) {
       toast.error("Could not change visibility", { description: getApiErrorMessage(error, "Please try again.") })
     } finally {

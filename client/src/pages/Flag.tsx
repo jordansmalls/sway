@@ -1,7 +1,7 @@
 import { useState } from "react"
 import { Link } from "react-router-dom"
 import { ArrowLeft, KeyRound, ShieldCheck } from "lucide-react"
-import { toast } from "sonner"
+import { toast } from "@/lib/toast"
 
 import { getApiErrorMessage } from "@/api/client"
 import { useCurrentUser, useToggleFeatureFlagMutation } from "@/api/users"

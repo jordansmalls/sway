@@ -6,6 +6,7 @@ import type { CrateSource } from "../models/crate.model";
 import CrateTrack from "../models/crate-track.model";
 import TrackConnection from "../models/track-connection.model";
 import type { ConnectionSourceType } from "../models/track-connection.model";
+import { TtlCache } from "../utils/ttl-cache";
 import {
     buildTrackFingerprint,
     normalizeMusicalKeyToCamelot,
@@ -26,6 +27,64 @@ const MAX_CO_CRATE_TRACKS = 40;
 const MAX_CO_CRATE_PAIRS_PER_CRATE = 350;
 const TRACK_INSERT_BATCH_SIZE = 1000;
 const PAIR_KEY_UPDATE_BATCH_SIZE = 500;
+const DELETE_ID_BATCH_SIZE = 1000;
+const FINGERPRINT_QUERY_BATCH_SIZE = 1000;
+const WRITE_BATCH_CONCURRENCY = 4;
+const LIBRARY_TRENDS_CACHE_TTL_MS = 5 * 60_000;
+const LIBRARY_TRENDS_CACHE_MAX_ENTRIES = 500;
+
+const libraryTrendsCache = new TtlCache<string, LibraryTrendsDTO>({
+    maxEntries: LIBRARY_TRENDS_CACHE_MAX_ENTRIES,
+    ttlMs: LIBRARY_TRENDS_CACHE_TTL_MS,
+    bypassInTest: true,
+});
+
+export function invalidateLibraryTrendsCache(userId: string | Types.ObjectId): void {
+    libraryTrendsCache.delete(typeof userId === "string" ? userId : userId.toString());
+}
+
+export function clearLibraryTrendsCache(): void {
+    libraryTrendsCache.clear();
+}
+
+function chunkArray<T>(items: T[], chunkSize: number): T[][] {
+    if (items.length === 0) return [];
+    const chunks: T[][] = [];
+    for (let start = 0; start < items.length; start += chunkSize) {
+        chunks.push(items.slice(start, start + chunkSize));
+    }
+    return chunks;
+}
+
+async function runBatchesWithConcurrency<T>(
+    batches: T[],
+    concurrency: number,
+    worker: (batch: T) => Promise<void>,
+): Promise<void> {
+    if (batches.length === 0) return;
+    let nextIndex = 0;
+    let firstError: unknown = null;
+
+    const runWorker = async () => {
+        while (firstError === null) {
+            const index = nextIndex++;
+            if (index >= batches.length) return;
+            try {
+                await worker(batches[index]!);
+            } catch (err) {
+                if (firstError === null) firstError = err;
+                return;
+            }
+        }
+    };
+
+    const workerCount = Math.min(concurrency, batches.length);
+    await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+
+    if (firstError !== null) {
+        throw firstError;
+    }
+}
 
 const VALID_IMPORT_SOURCES = new Set<LibraryImportSource>([
     "serato",
@@ -234,6 +293,29 @@ export interface LibraryTrendsDTO {
     recentImports: LibraryImportRecordDTO[];
 }
 
+export type CamelotCompatibility =
+    | "exact"
+    | "adjacent"
+    | "relative"
+    | "energy_boost"
+    | "clash"
+    | "unknown";
+
+export interface MixFitDTO {
+    bpmDelta: number | null;
+    camelotCompatibility: CamelotCompatibility;
+    sharedCrateCount: number;
+    score: number | null;
+}
+
+export interface AnchorTrackInput {
+    title?: string;
+    artist?: string;
+    bpm?: number | string | null;
+    key?: string | null;
+    camelotKey?: string | null;
+}
+
 export interface LibraryMatchTrackQuery {
     id: string;
     title: string;
@@ -247,11 +329,37 @@ export interface LibraryMatchEntryDTO {
     musicalKey: string | null;
     genre: string | null;
     crateNames: string[];
+    mixFit?: MixFitDTO;
 }
 
 export interface LibraryMatchResultDTO {
     hasLibrary: boolean;
     matches: Record<string, LibraryMatchEntryDTO>;
+}
+
+export interface LibraryTrackSearchOptions {
+    q?: string;
+    bpmMin?: number;
+    bpmMax?: number;
+    key?: string;
+    genre?: string;
+    cursor?: string;
+    limit?: number;
+}
+
+export interface LibraryTrackSearchItemDTO extends CrateTrackItemDTO {
+    crateId: string;
+    crateName: string | null;
+    crateSource: CrateSource | null;
+}
+
+export interface LibraryTrackSearchResultDTO {
+    tracks: LibraryTrackSearchItemDTO[];
+    pagination: {
+        limit: number;
+        hasMore: boolean;
+        nextCursor: string | null;
+    };
 }
 
 interface NormalizedTrack {
@@ -961,160 +1069,288 @@ export async function ingestLibraryMetadata(
         importedAt,
     });
 
+    const incomingSlugs = validated.crates.map((crate) => crate.slug);
+    const previousOverlappingCrates = await Crate.find({
+        userId: userObjectId,
+        slug: { $in: incomingSlugs },
+    }).lean();
+    const previousCratesBySlug = new Map(
+        previousOverlappingCrates.map((crate) => [crate.slug, crate]),
+    );
+    const newlyCreatedSlugs = incomingSlugs.filter((slug) => !previousCratesBySlug.has(slug));
+    const replacedCrateIds = previousOverlappingCrates.map((crate) => crate._id);
+
+    let cratesWritten = false;
+    let tracksWritten = false;
+    let connectionsWritten = false;
+    let swapped = false;
+    let overwrittenConnections: Array<{
+        _id: Types.ObjectId;
+        sourceType: ConnectionSourceType;
+        trackA: ConnectionTrackRefDTO;
+        trackB: ConnectionTrackRefDTO;
+        sharedCrateIds: Types.ObjectId[];
+        sharedCrateCount: number;
+        weight: number;
+    }> = [];
+    let newlyInsertedPairKeys: string[] = [];
+
     try {
-        if (validated.replaceExisting) {
-            await Promise.all([
-                Crate.deleteMany({ userId: userObjectId }),
-                CrateTrack.deleteMany({ userId: userObjectId }),
-                TrackConnection.deleteMany({ userId: userObjectId }),
-            ]);
-        }
-
-        const existingCrates = validated.replaceExisting
-            ? []
-            : await Crate.find({
-                  userId: userObjectId,
-                  slug: { $in: validated.crates.map((crate) => crate.slug) },
-              })
-                  .select("_id slug")
-                  .lean();
-
-        const replacedCrateIds = existingCrates.map((crate) => crate._id);
-        if (replacedCrateIds.length > 0) {
-            await Promise.all([
-                CrateTrack.deleteMany({
-                    userId: userObjectId,
-                    crateId: { $in: replacedCrateIds },
-                }),
-                detachCratesFromConnections(userObjectId, replacedCrateIds),
-            ]);
-        }
-
-        const allImportedTracks: NormalizedTrack[] = [];
-        const connectionAccumulator = new Map<string, ConnectionAccumulator>();
-
-        for (const crate of validated.crates) {
+        // Stage 1: Batch-upsert incoming crates in one bulkWrite, tagging importId = importDoc._id.
+        const crateBulkOps = validated.crates.map((crate) => {
             const crateStats = computeTrackGroupStats(crate.tracks);
-
-            const crateDoc = await Crate.findOneAndUpdate(
-                { userId: userObjectId, slug: crate.slug },
-                {
-                    $set: {
-                        importId: importDoc._id,
-                        source: crate.source,
-                        name: crate.name,
-                        slug: crate.slug,
-                        parentPath: crate.parentPath,
-                        sourceFileName: crate.sourceFileName,
-                        trackCount: crate.tracks.length,
-                        uniqueTrackCount: crateStats.uniqueTrackCount,
-                        avgBpm: crateStats.avgBpm,
-                        bpmRange: crateStats.bpmRange,
-                        topGenres: crateStats.topGenres,
-                        topKeys: crateStats.topKeys,
-                        topArtists: crateStats.topArtists,
-                        importedAt,
-                    },
-                    $setOnInsert: {
-                        userId: userObjectId,
-                    },
-                },
-                { upsert: true, returnDocument: "after", setDefaultsOnInsert: true },
-            );
-
-            if (!crateDoc) {
-                throw new Error(`Failed to upsert crate "${crate.name}".`);
-            }
-
-            const trackDocs = crate.tracks.map((track) => ({
-                userId: userObjectId,
-                crateId: crateDoc._id,
-                importId: importDoc._id,
-                position: track.position,
-                fingerprint: track.fingerprint,
-                title: track.title,
-                artist: track.artist,
-                normalizedArtist: track.normalizedArtist,
-                album: track.album,
-                genre: track.genre,
-                normalizedGenre: track.normalizedGenre,
-                bpm: track.bpm,
-                musicalKey: track.musicalKey,
-                camelotKey: track.camelotKey,
-                year: track.year,
-                durationSeconds: track.durationSeconds,
-                label: track.label,
-                remixer: track.remixer,
-                comment: track.comment,
-                grouping: track.grouping,
-                fileExtension: track.fileExtension,
-                sourcePathHash: track.sourcePathHash,
-                addedAt: track.addedAt,
-            }));
-
-            for (let start = 0; start < trackDocs.length; start += TRACK_INSERT_BATCH_SIZE) {
-                const batch = trackDocs.slice(start, start + TRACK_INSERT_BATCH_SIZE);
-                if (batch.length > 0) {
-                    await CrateTrack.insertMany(batch, { ordered: false });
-                }
-            }
-
-            for (const track of crate.tracks) {
-                allImportedTracks.push(track);
-            }
-
-            generateCrateConnectionPairs(crate, crateDoc._id, connectionAccumulator);
-        }
-
-        if (connectionAccumulator.size > 0) {
-            const connectionEntries = Array.from(connectionAccumulator.values());
-
-            const bulkOps = connectionEntries.map((entry) => ({
+            return {
                 updateOne: {
-                    filter: { userId: userObjectId, pairKey: entry.pairKey },
+                    filter: { userId: userObjectId, slug: crate.slug },
                     update: {
                         $set: {
-                            sourceType: entry.sourceType,
-                            trackA: entry.trackA,
-                            trackB: entry.trackB,
+                            importId: importDoc._id,
+                            source: crate.source,
+                            name: crate.name,
+                            slug: crate.slug,
+                            parentPath: crate.parentPath,
+                            sourceFileName: crate.sourceFileName,
+                            trackCount: crate.tracks.length,
+                            uniqueTrackCount: crateStats.uniqueTrackCount,
+                            avgBpm: crateStats.avgBpm,
+                            bpmRange: crateStats.bpmRange,
+                            topGenres: crateStats.topGenres,
+                            topKeys: crateStats.topKeys,
+                            topArtists: crateStats.topArtists,
+                            importedAt,
                         },
                         $setOnInsert: {
                             userId: userObjectId,
-                            pairKey: entry.pairKey,
-                            sharedCrateCount: entry.crateObjectIds.length,
-                        },
-                        $addToSet: {
-                            sharedCrateIds: { $each: entry.crateObjectIds },
-                        },
-                        $inc: {
-                            weight: roundTwoDecimals(entry.weight),
                         },
                     },
                     upsert: true,
                 },
-            }));
+            };
+        });
 
-            for (let start = 0; start < bulkOps.length; start += PAIR_KEY_UPDATE_BATCH_SIZE) {
-                const batch = bulkOps.slice(start, start + PAIR_KEY_UPDATE_BATCH_SIZE);
-                await TrackConnection.bulkWrite(batch, { ordered: false });
+        cratesWritten = true;
+        if (crateBulkOps.length > 0) {
+            await Crate.bulkWrite(crateBulkOps as Parameters<typeof Crate.bulkWrite>[0], {
+                ordered: false,
+            });
+        }
+
+        const upsertedCrates = await Crate.find({
+            userId: userObjectId,
+            slug: { $in: incomingSlugs },
+        })
+            .select("_id slug")
+            .lean();
+
+        const crateIdBySlug = new Map(upsertedCrates.map((crate) => [crate.slug, crate._id]));
+
+        // Stage 2: Build all track docs & connection pairs, then batch-insert CrateTracks in 1,000-doc chunks.
+        const allImportedTracks: NormalizedTrack[] = [];
+        const allTrackDocs: Array<Record<string, unknown>> = [];
+        const connectionAccumulator = new Map<string, ConnectionAccumulator>();
+
+        for (const crate of validated.crates) {
+            const crateObjectId = crateIdBySlug.get(crate.slug);
+            if (!crateObjectId) {
+                throw new Error(`Failed to resolve upserted crate "${crate.name}".`);
             }
 
-            const affectedPairKeys = connectionEntries.map((entry) => entry.pairKey);
-            for (let start = 0; start < affectedPairKeys.length; start += PAIR_KEY_UPDATE_BATCH_SIZE) {
-                const batchKeys = affectedPairKeys.slice(start, start + PAIR_KEY_UPDATE_BATCH_SIZE);
-                await TrackConnection.updateMany(
-                    { userId: userObjectId, pairKey: { $in: batchKeys } },
-                    [
-                        {
+            for (const track of crate.tracks) {
+                allImportedTracks.push(track);
+                allTrackDocs.push({
+                    userId: userObjectId,
+                    crateId: crateObjectId,
+                    importId: importDoc._id,
+                    position: track.position,
+                    fingerprint: track.fingerprint,
+                    title: track.title,
+                    artist: track.artist,
+                    normalizedArtist: track.normalizedArtist,
+                    album: track.album,
+                    genre: track.genre,
+                    normalizedGenre: track.normalizedGenre,
+                    bpm: track.bpm,
+                    musicalKey: track.musicalKey,
+                    camelotKey: track.camelotKey,
+                    year: track.year,
+                    durationSeconds: track.durationSeconds,
+                    label: track.label,
+                    remixer: track.remixer,
+                    comment: track.comment,
+                    grouping: track.grouping,
+                    fileExtension: track.fileExtension,
+                    sourcePathHash: track.sourcePathHash,
+                    addedAt: track.addedAt,
+                });
+            }
+
+            generateCrateConnectionPairs(crate, crateObjectId, connectionAccumulator);
+        }
+
+        const trackBatches = chunkArray(allTrackDocs, TRACK_INSERT_BATCH_SIZE);
+        tracksWritten = true;
+        await runBatchesWithConcurrency(trackBatches, WRITE_BATCH_CONCURRENCY, async (batch) => {
+            await CrateTrack.insertMany(batch, { ordered: false });
+        });
+
+        // Stage 3 & 4: Stage connections, then swap/prune obsolete docs ONLY after all writes succeed.
+        if (validated.replaceExisting) {
+            const existingConnections = await TrackConnection.find({ userId: userObjectId }).lean();
+            const existingByPairKey = new Map(
+                existingConnections.map((conn) => [conn.pairKey, conn]),
+            );
+            const obsoleteConnectionIds = existingConnections
+                .filter((conn) => !connectionAccumulator.has(conn.pairKey))
+                .map((conn) => conn._id);
+
+            overwrittenConnections = existingConnections
+                .filter((conn) => connectionAccumulator.has(conn.pairKey))
+                .map((conn) => ({
+                    _id: conn._id,
+                    sourceType: (conn.sourceType as ConnectionSourceType) ?? "serato_crate",
+                    trackA: {
+                        fingerprint: conn.trackA.fingerprint,
+                        title: conn.trackA.title,
+                        artist: conn.trackA.artist,
+                        genre: conn.trackA.genre ?? null,
+                        bpm: conn.trackA.bpm ?? null,
+                        camelotKey: conn.trackA.camelotKey ?? null,
+                    },
+                    trackB: {
+                        fingerprint: conn.trackB.fingerprint,
+                        title: conn.trackB.title,
+                        artist: conn.trackB.artist,
+                        genre: conn.trackB.genre ?? null,
+                        bpm: conn.trackB.bpm ?? null,
+                        camelotKey: conn.trackB.camelotKey ?? null,
+                    },
+                    sharedCrateIds: conn.sharedCrateIds,
+                    sharedCrateCount: conn.sharedCrateCount,
+                    weight: conn.weight,
+                }));
+
+            newlyInsertedPairKeys = Array.from(connectionAccumulator.keys()).filter(
+                (pairKey) => !existingByPairKey.has(pairKey),
+            );
+
+            if (connectionAccumulator.size > 0) {
+                const connectionEntries = Array.from(connectionAccumulator.values());
+                const replaceOps = connectionEntries.map((entry) => ({
+                    updateOne: {
+                        filter: { userId: userObjectId, pairKey: entry.pairKey },
+                        update: {
                             $set: {
-                                sharedCrateCount: { $size: "$sharedCrateIds" },
-                                weight: { $round: ["$weight", 2] },
+                                sourceType: entry.sourceType,
+                                trackA: entry.trackA,
+                                trackB: entry.trackB,
+                                sharedCrateIds: entry.crateObjectIds,
+                                sharedCrateCount: entry.crateObjectIds.length,
+                                weight: roundTwoDecimals(entry.weight),
+                            },
+                            $setOnInsert: {
+                                userId: userObjectId,
+                                pairKey: entry.pairKey,
                             },
                         },
-                    ],
-                    { updatePipeline: true },
+                        upsert: true,
+                    },
+                }));
+
+                connectionsWritten = true;
+                await runBatchesWithConcurrency(
+                    chunkArray(replaceOps, PAIR_KEY_UPDATE_BATCH_SIZE),
+                    WRITE_BATCH_CONCURRENCY,
+                    async (batch) => {
+                        await TrackConnection.bulkWrite(batch, { ordered: false });
+                    },
                 );
             }
+
+            // Finalize swap: remove obsolete crates, tracks, and connections from earlier imports.
+            await Promise.all([
+                CrateTrack.deleteMany({ userId: userObjectId, importId: { $ne: importDoc._id } }),
+                Crate.deleteMany({ userId: userObjectId, importId: { $ne: importDoc._id } }),
+                runBatchesWithConcurrency(
+                    chunkArray(obsoleteConnectionIds, DELETE_ID_BATCH_SIZE),
+                    WRITE_BATCH_CONCURRENCY,
+                    async (idBatch) => {
+                        await TrackConnection.deleteMany({
+                            userId: userObjectId,
+                            _id: { $in: idBatch },
+                        });
+                    },
+                ),
+            ]);
+            swapped = true;
+        } else {
+            if (replacedCrateIds.length > 0) {
+                await Promise.all([
+                    CrateTrack.deleteMany({
+                        userId: userObjectId,
+                        crateId: { $in: replacedCrateIds },
+                        importId: { $ne: importDoc._id },
+                    }),
+                    detachCratesFromConnections(userObjectId, replacedCrateIds),
+                ]);
+            }
+
+            if (connectionAccumulator.size > 0) {
+                const connectionEntries = Array.from(connectionAccumulator.values());
+
+                const bulkOps = connectionEntries.map((entry) => ({
+                    updateOne: {
+                        filter: { userId: userObjectId, pairKey: entry.pairKey },
+                        update: {
+                            $set: {
+                                sourceType: entry.sourceType,
+                                trackA: entry.trackA,
+                                trackB: entry.trackB,
+                            },
+                            $setOnInsert: {
+                                userId: userObjectId,
+                                pairKey: entry.pairKey,
+                                sharedCrateCount: entry.crateObjectIds.length,
+                            },
+                            $addToSet: {
+                                sharedCrateIds: { $each: entry.crateObjectIds },
+                            },
+                            $inc: {
+                                weight: roundTwoDecimals(entry.weight),
+                            },
+                        },
+                        upsert: true,
+                    },
+                }));
+
+                await runBatchesWithConcurrency(
+                    chunkArray(bulkOps, PAIR_KEY_UPDATE_BATCH_SIZE),
+                    WRITE_BATCH_CONCURRENCY,
+                    async (batch) => {
+                        await TrackConnection.bulkWrite(batch, { ordered: false });
+                    },
+                );
+
+                const affectedPairKeys = connectionEntries.map((entry) => entry.pairKey);
+                await runBatchesWithConcurrency(
+                    chunkArray(affectedPairKeys, PAIR_KEY_UPDATE_BATCH_SIZE),
+                    WRITE_BATCH_CONCURRENCY,
+                    async (batchKeys) => {
+                        await TrackConnection.updateMany(
+                            { userId: userObjectId, pairKey: { $in: batchKeys } },
+                            [
+                                {
+                                    $set: {
+                                        sharedCrateCount: { $size: "$sharedCrateIds" },
+                                        weight: { $round: ["$weight", 2] },
+                                    },
+                                },
+                            ],
+                            { updatePipeline: true },
+                        );
+                    },
+                );
+            }
+            swapped = true;
         }
 
         const batchStats = computeTrackGroupStats(allImportedTracks);
@@ -1132,6 +1368,8 @@ export async function ingestLibraryMetadata(
         } as typeof importDoc.summary;
         await importDoc.save();
 
+        invalidateLibraryTrendsCache(userObjectId);
+
         const [trends, crates] = await Promise.all([
             computePersonalLibraryTrends(userObjectId),
             listUserCrates(userObjectId),
@@ -1143,6 +1381,107 @@ export async function ingestLibraryMetadata(
             trends,
         };
     } catch (err) {
+        if (!swapped) {
+            const rollbackTasks: Promise<unknown>[] = [];
+
+            if (tracksWritten) {
+                rollbackTasks.push(
+                    CrateTrack.deleteMany({
+                        userId: userObjectId,
+                        importId: importDoc._id,
+                    }).catch(() => {}),
+                );
+            }
+
+            if (cratesWritten) {
+                if (newlyCreatedSlugs.length > 0) {
+                    rollbackTasks.push(
+                        Crate.deleteMany({
+                            userId: userObjectId,
+                            importId: importDoc._id,
+                            slug: { $in: newlyCreatedSlugs },
+                        }).catch(() => {}),
+                    );
+                }
+
+                if (previousOverlappingCrates.length > 0) {
+                    const restoreCrateOps = previousOverlappingCrates.map((crate) => ({
+                        updateOne: {
+                            filter: { _id: crate._id, userId: userObjectId },
+                            update: {
+                                $set: {
+                                    importId: crate.importId,
+                                    source: crate.source,
+                                    name: crate.name,
+                                    slug: crate.slug,
+                                    parentPath: crate.parentPath,
+                                    sourceFileName: crate.sourceFileName,
+                                    trackCount: crate.trackCount,
+                                    uniqueTrackCount: crate.uniqueTrackCount,
+                                    avgBpm: crate.avgBpm,
+                                    bpmRange: crate.bpmRange,
+                                    topGenres: crate.topGenres,
+                                    topKeys: crate.topKeys,
+                                    topArtists: crate.topArtists,
+                                    importedAt: crate.importedAt,
+                                },
+                            },
+                        },
+                    }));
+                    rollbackTasks.push(
+                        Crate.bulkWrite(restoreCrateOps, { ordered: false }).catch(() => {}),
+                    );
+                }
+            }
+
+            if (validated.replaceExisting && connectionsWritten) {
+                if (newlyInsertedPairKeys.length > 0) {
+                    rollbackTasks.push(
+                        runBatchesWithConcurrency(
+                            chunkArray(newlyInsertedPairKeys, DELETE_ID_BATCH_SIZE),
+                            WRITE_BATCH_CONCURRENCY,
+                            async (keyBatch) => {
+                                await TrackConnection.deleteMany({
+                                    userId: userObjectId,
+                                    pairKey: { $in: keyBatch },
+                                });
+                            },
+                        ).catch(() => {}),
+                    );
+                }
+
+                if (overwrittenConnections.length > 0) {
+                    const restoreConnOps = overwrittenConnections.map((conn) => ({
+                        updateOne: {
+                            filter: { _id: conn._id, userId: userObjectId },
+                            update: {
+                                $set: {
+                                    sourceType: conn.sourceType,
+                                    trackA: conn.trackA,
+                                    trackB: conn.trackB,
+                                    sharedCrateIds: conn.sharedCrateIds,
+                                    sharedCrateCount: conn.sharedCrateCount,
+                                    weight: conn.weight,
+                                },
+                            },
+                        },
+                    }));
+                    rollbackTasks.push(
+                        runBatchesWithConcurrency(
+                            chunkArray(restoreConnOps, PAIR_KEY_UPDATE_BATCH_SIZE),
+                            WRITE_BATCH_CONCURRENCY,
+                            async (batch) => {
+                                await TrackConnection.bulkWrite(batch, { ordered: false });
+                            },
+                        ).catch(() => {}),
+                    );
+                }
+            }
+
+            await Promise.all(rollbackTasks);
+        }
+
+        invalidateLibraryTrendsCache(userObjectId);
         importDoc.status = "failed";
         await importDoc.save().catch(() => {});
         throw err;
@@ -1189,6 +1528,16 @@ export async function computePersonalLibraryTrends(
     userId: string | Types.ObjectId,
 ): Promise<LibraryTrendsDTO> {
     const userObjectId = toObjectId(userId, "user ID");
+    const cacheKey = userObjectId.toString();
+
+    return libraryTrendsCache.getOrLoad(cacheKey, () =>
+        computePersonalLibraryTrendsUncached(userObjectId),
+    );
+}
+
+async function computePersonalLibraryTrendsUncached(
+    userObjectId: Types.ObjectId,
+): Promise<LibraryTrendsDTO> {
 
     const [
         userCrates,
@@ -1517,9 +1866,157 @@ interface MatchedTrackRow {
     camelotKey?: string | null;
 }
 
+const CAMELOT_KEY_PATTERN = /^(\d{1,2})([AB])$/;
+
+function parseCamelotParts(rawKey?: string | null): { number: number; letter: "A" | "B" } | null {
+    const normalized = normalizeMusicalKeyToCamelot(rawKey);
+    if (!normalized) return null;
+    const match = normalized.match(CAMELOT_KEY_PATTERN);
+    if (!match) return null;
+    const number = Number(match[1]);
+    const letter = match[2] as "A" | "B";
+    if (!Number.isInteger(number) || number < 1 || number > 12) return null;
+    return { number, letter };
+}
+
+export function evaluateCamelotCompatibility(
+    anchorKey?: string | null,
+    candidateKey?: string | null,
+): CamelotCompatibility {
+    const anchor = parseCamelotParts(anchorKey);
+    const candidate = parseCamelotParts(candidateKey);
+    if (!anchor || !candidate) return "unknown";
+
+    if (anchor.number === candidate.number) {
+        return anchor.letter === candidate.letter ? "exact" : "relative";
+    }
+
+    if (anchor.letter === candidate.letter) {
+        const clockwiseDiff = (candidate.number - anchor.number + 12) % 12;
+        if (clockwiseDiff === 1 || clockwiseDiff === 11) {
+            return "adjacent";
+        }
+        if (clockwiseDiff === 2) {
+            return "energy_boost";
+        }
+    }
+
+    return "clash";
+}
+
+const CAMELOT_COMPATIBILITY_SCORES: Record<Exclude<CamelotCompatibility, "unknown">, number> = {
+    exact: 100,
+    adjacent: 90,
+    relative: 85,
+    energy_boost: 75,
+    clash: 20,
+};
+
+export function computeMixFit(params: {
+    anchorBpm: number | null;
+    anchorCamelotKey: string | null;
+    candidateBpm: number | null;
+    candidateCamelotKey: string | null;
+    sharedCrateCount: number;
+}): MixFitDTO {
+    const bpmDelta =
+        params.anchorBpm != null && params.candidateBpm != null
+            ? roundTwoDecimals(params.candidateBpm - params.anchorBpm)
+            : null;
+    const camelotCompatibility = evaluateCamelotCompatibility(
+        params.anchorCamelotKey,
+        params.candidateCamelotKey,
+    );
+    const sharedCrateCount = Math.max(0, Math.floor(params.sharedCrateCount));
+
+    const hasHarmonic = camelotCompatibility !== "unknown";
+    const hasTempo = bpmDelta !== null;
+    const hasCrate = sharedCrateCount > 0;
+
+    if (!hasHarmonic && !hasTempo && !hasCrate) {
+        return {
+            bpmDelta: null,
+            camelotCompatibility: "unknown",
+            sharedCrateCount: 0,
+            score: null,
+        };
+    }
+
+    const harmonicScore = hasHarmonic ? CAMELOT_COMPATIBILITY_SCORES[camelotCompatibility] : 0;
+    const tempoScore = hasTempo ? Math.max(0, Math.min(100, 100 - Math.abs(bpmDelta) * 4)) : 0;
+    const crateScore = hasCrate ? Math.min(100, 60 + sharedCrateCount * 20) : 0;
+
+    let weightedSum = 0;
+    let totalWeight = 0;
+
+    if (hasHarmonic) {
+        weightedSum += harmonicScore * 45;
+        totalWeight += 45;
+    }
+    if (hasTempo) {
+        weightedSum += tempoScore * 40;
+        totalWeight += 40;
+    }
+    if (hasHarmonic || hasTempo) {
+        // Crate affinity always participates in the composite when musical metadata exists,
+        // rewarding co-crated tracks without collapsing scores when crates aren't shared.
+        weightedSum += crateScore * 15;
+        totalWeight += 15;
+    } else {
+        weightedSum = crateScore;
+        totalWeight = 1;
+    }
+
+    const score = Math.max(0, Math.min(100, Math.round(weightedSum / totalWeight)));
+
+    return {
+        bpmDelta,
+        camelotCompatibility,
+        sharedCrateCount,
+        score,
+    };
+}
+
+interface ParsedAnchorTrack {
+    title: string | null;
+    artist: string;
+    suppliedBpm: number | null;
+    suppliedCamelotKey: string | null;
+    fingerprints: ReturnType<typeof buildQueryCandidateFingerprints> | null;
+}
+
+function parseAnchorTrackInput(rawAnchorTrack: unknown): ParsedAnchorTrack | null {
+    if (rawAnchorTrack === undefined || rawAnchorTrack === null) {
+        return null;
+    }
+    if (typeof rawAnchorTrack !== "object" || Array.isArray(rawAnchorTrack)) {
+        throw new LibraryValidationError("anchorTrack must be an object.");
+    }
+
+    const obj = rawAnchorTrack as Record<string, unknown>;
+    const title = typeof obj.title === "string" ? obj.title.trim() || null : null;
+    const artist =
+        typeof obj.artist === "string" && obj.artist.trim() ? obj.artist.trim() : "Unknown Artist";
+    const suppliedBpm = parseBpm(obj.bpm as string | number | null | undefined);
+    const suppliedCamelotKey =
+        normalizeMusicalKeyToCamelot(
+            typeof obj.camelotKey === "string" ? obj.camelotKey : null,
+        ) ??
+        normalizeMusicalKeyToCamelot(typeof obj.key === "string" ? obj.key : null);
+
+    return {
+        title,
+        artist,
+        suppliedBpm,
+        suppliedCamelotKey,
+        fingerprints: title ? buildQueryCandidateFingerprints(artist, title) : null,
+    };
+}
+
 export async function matchTracksAgainstLibrary(
     userId: string | Types.ObjectId,
     rawTracks: unknown,
+    rawAnchorTrack?: unknown,
 ): Promise<LibraryMatchResultDTO> {
     const userObjectId = toObjectId(userId, "user ID");
 
@@ -1532,6 +2029,8 @@ export async function matchTracksAgainstLibrary(
             `At most ${MAX_MATCH_TRACKS} tracks can be matched per request.`,
         );
     }
+
+    const parsedAnchor = parseAnchorTrackInput(rawAnchorTrack);
 
     const queries: LibraryMatchTrackQuery[] = [];
     for (let index = 0; index < rawTracks.length; index++) {
@@ -1571,6 +2070,11 @@ export async function matchTracksAgainstLibrary(
             allCandidateFingerprints.add(fp);
         }
     }
+    if (parsedAnchor?.fingerprints) {
+        for (const fp of parsedAnchor.fingerprints.candidates) {
+            allCandidateFingerprints.add(fp);
+        }
+    }
 
     const matchedByFingerprintDocs = await CrateTrack.find({
         userId: userObjectId,
@@ -1606,6 +2110,19 @@ export async function matchTracksAgainstLibrary(
         }
     }
 
+    let anchorMatchedRows: MatchedTrackRow[] = [];
+    if (parsedAnchor?.fingerprints) {
+        for (const candidate of parsedAnchor.fingerprints.candidates) {
+            const rows = docsByFingerprint.get(candidate);
+            if (rows) anchorMatchedRows.push(...rows);
+        }
+        if (anchorMatchedRows.length === 0) {
+            for (const normArtist of parsedAnchor.fingerprints.normalizedArtists) {
+                unmatchedArtistSet.add(normArtist);
+            }
+        }
+    }
+
     if (unmatchedArtistSet.size > 0) {
         const artistDocs = await CrateTrack.find({
             userId: userObjectId,
@@ -1635,6 +2152,18 @@ export async function matchTracksAgainstLibrary(
                 queryMatches.set(item.query.id, found);
             }
         }
+
+        if (parsedAnchor?.fingerprints && anchorMatchedRows.length === 0) {
+            const found: MatchedTrackRow[] = [];
+            for (const normArtist of parsedAnchor.fingerprints.normalizedArtists) {
+                const key = `${normArtist}::${parsedAnchor.fingerprints.baseTitleNormalized}`;
+                const rows = docsByArtistAndBaseTitle.get(key);
+                if (rows) found.push(...rows);
+            }
+            if (found.length > 0) {
+                anchorMatchedRows = found;
+            }
+        }
     }
 
     // Resolve crate names (preferring curated crates first).
@@ -1643,6 +2172,9 @@ export async function matchTracksAgainstLibrary(
         for (const row of rows) {
             matchedCrateIdSet.add(row.crateId.toString());
         }
+    }
+    for (const row of anchorMatchedRows) {
+        matchedCrateIdSet.add(row.crateId.toString());
     }
 
     const crateLookup = new Map<string, { name: string; source: CrateSource }>();
@@ -1661,6 +2193,30 @@ export async function matchTracksAgainstLibrary(
         }
     }
 
+    let resolvedAnchorBpm: number | null = null;
+    let resolvedAnchorCamelotKey: string | null = null;
+    const anchorCuratedCrateIds = new Set<string>();
+
+    if (parsedAnchor) {
+        let libraryAnchorBpm: number | null = null;
+        let libraryAnchorCamelotKey: string | null = null;
+        for (const row of anchorMatchedRows) {
+            if (libraryAnchorBpm == null && typeof row.bpm === "number") {
+                libraryAnchorBpm = row.bpm;
+            }
+            if (libraryAnchorCamelotKey == null && row.camelotKey) {
+                libraryAnchorCamelotKey = row.camelotKey;
+            }
+            const crateIdStr = row.crateId.toString();
+            const crateInfo = crateLookup.get(crateIdStr);
+            if (crateInfo && !isFullLibraryCrateSource(crateInfo.source)) {
+                anchorCuratedCrateIds.add(crateIdStr);
+            }
+        }
+        resolvedAnchorBpm = libraryAnchorBpm ?? parsedAnchor.suppliedBpm;
+        resolvedAnchorCamelotKey = libraryAnchorCamelotKey ?? parsedAnchor.suppliedCamelotKey;
+    }
+
     const matches: Record<string, LibraryMatchEntryDTO> = {};
     for (const query of queries) {
         const rows = queryMatches.get(query.id);
@@ -1672,6 +2228,16 @@ export async function matchTracksAgainstLibrary(
                 musicalKey: null,
                 genre: null,
                 crateNames: [],
+                ...(parsedAnchor
+                    ? {
+                          mixFit: {
+                              bpmDelta: null,
+                              camelotCompatibility: "unknown" as const,
+                              sharedCrateCount: 0,
+                              score: null,
+                          },
+                      }
+                    : {}),
             };
             continue;
         }
@@ -1682,6 +2248,7 @@ export async function matchTracksAgainstLibrary(
         let genre: string | null = null;
         const curatedCrateNames = new Set<string>();
         const libraryCrateNames = new Set<string>();
+        const candidateCuratedCrateIds = new Set<string>();
 
         for (const row of rows) {
             if (bpm == null && typeof row.bpm === "number") bpm = row.bpm;
@@ -1689,12 +2256,14 @@ export async function matchTracksAgainstLibrary(
             if (musicalKey == null && row.musicalKey) musicalKey = row.musicalKey;
             if (genre == null && row.genre) genre = row.genre;
 
-            const crateInfo = crateLookup.get(row.crateId.toString());
+            const crateIdStr = row.crateId.toString();
+            const crateInfo = crateLookup.get(crateIdStr);
             if (crateInfo) {
                 if (isFullLibraryCrateSource(crateInfo.source)) {
                     libraryCrateNames.add(crateInfo.name);
                 } else {
                     curatedCrateNames.add(crateInfo.name);
+                    candidateCuratedCrateIds.add(crateIdStr);
                 }
             }
         }
@@ -1704,6 +2273,23 @@ export async function matchTracksAgainstLibrary(
             ...Array.from(libraryCrateNames).sort((a, b) => a.localeCompare(b)),
         ];
 
+        let mixFit: MixFitDTO | undefined;
+        if (parsedAnchor) {
+            let sharedCrateCount = 0;
+            for (const crateIdStr of candidateCuratedCrateIds) {
+                if (anchorCuratedCrateIds.has(crateIdStr)) {
+                    sharedCrateCount += 1;
+                }
+            }
+            mixFit = computeMixFit({
+                anchorBpm: resolvedAnchorBpm,
+                anchorCamelotKey: resolvedAnchorCamelotKey,
+                candidateBpm: bpm,
+                candidateCamelotKey: camelotKey ?? normalizeMusicalKeyToCamelot(musicalKey),
+                sharedCrateCount,
+            });
+        }
+
         matches[query.id] = {
             inCrate: true,
             bpm,
@@ -1711,10 +2297,134 @@ export async function matchTracksAgainstLibrary(
             musicalKey,
             genre,
             crateNames,
+            ...(mixFit ? { mixFit } : {}),
         };
     }
 
     return { hasLibrary: true, matches };
+}
+
+export async function searchUserLibraryTracks(
+    userId: string | Types.ObjectId,
+    options: LibraryTrackSearchOptions = {},
+): Promise<LibraryTrackSearchResultDTO> {
+    const userObjectId = toObjectId(userId, "user ID");
+
+    const rawLimit = options.limit ?? 50;
+    const limit =
+        Number.isFinite(rawLimit) && rawLimit >= 1 ? Math.min(100, Math.floor(rawLimit)) : 50;
+
+    const filter: Record<string, unknown> = { userId: userObjectId };
+    const andClauses: Array<Record<string, unknown>> = [];
+
+    const trimmedQuery = typeof options.q === "string" ? options.q.trim() : "";
+    if (trimmedQuery) {
+        const regex = new RegExp(escapeRegExp(trimmedQuery), "i");
+        andClauses.push({
+            $or: [{ title: regex }, { artist: regex }, { album: regex }, { genre: regex }],
+        });
+    }
+
+    const hasBpmMin = options.bpmMin !== undefined;
+    const hasBpmMax = options.bpmMax !== undefined;
+    if (hasBpmMin && !Number.isFinite(options.bpmMin)) {
+        throw new LibraryValidationError("bpmMin must be a finite number.");
+    }
+    if (hasBpmMax && !Number.isFinite(options.bpmMax)) {
+        throw new LibraryValidationError("bpmMax must be a finite number.");
+    }
+    if (hasBpmMin && hasBpmMax && options.bpmMin! > options.bpmMax!) {
+        throw new LibraryValidationError("bpmMin cannot be greater than bpmMax.");
+    }
+    if (hasBpmMin || hasBpmMax) {
+        const bpmFilter: Record<string, number> = {};
+        if (hasBpmMin) bpmFilter.$gte = options.bpmMin!;
+        if (hasBpmMax) bpmFilter.$lte = options.bpmMax!;
+        filter.bpm = bpmFilter;
+    }
+
+    const trimmedKey = typeof options.key === "string" ? options.key.trim() : "";
+    if (trimmedKey) {
+        const normalizedCamelot = normalizeMusicalKeyToCamelot(trimmedKey);
+        const exactKeyRegex = new RegExp(`^${escapeRegExp(trimmedKey)}$`, "i");
+        if (normalizedCamelot) {
+            andClauses.push({
+                $or: [{ camelotKey: normalizedCamelot }, { musicalKey: exactKeyRegex }],
+            });
+        } else {
+            andClauses.push({
+                $or: [{ camelotKey: exactKeyRegex }, { musicalKey: exactKeyRegex }],
+            });
+        }
+    }
+
+    const trimmedGenre = typeof options.genre === "string" ? options.genre.trim() : "";
+    if (trimmedGenre) {
+        filter.genre = new RegExp(escapeRegExp(trimmedGenre), "i");
+    }
+
+    const trimmedCursor = typeof options.cursor === "string" ? options.cursor.trim() : "";
+    if (trimmedCursor) {
+        if (!Types.ObjectId.isValid(trimmedCursor)) {
+            throw new LibraryValidationError("Invalid cursor.");
+        }
+        filter._id = { $gt: new Types.ObjectId(trimmedCursor) };
+    }
+
+    if (andClauses.length > 0) {
+        filter.$and = andClauses;
+    }
+
+    const rows = await CrateTrack.find(filter)
+        .sort({ _id: 1 })
+        .limit(limit + 1)
+        .lean();
+
+    const hasMore = rows.length > limit;
+    const pageRows = hasMore ? rows.slice(0, limit) : rows;
+    const lastRow = pageRows[pageRows.length - 1];
+    const nextCursor = hasMore && lastRow ? lastRow._id.toString() : null;
+
+    const crateIdSet = new Set<string>();
+    for (const row of pageRows) {
+        crateIdSet.add(row.crateId.toString());
+    }
+
+    const crateLookup = new Map<string, { name: string; source: CrateSource }>();
+    if (crateIdSet.size > 0) {
+        const crates = await Crate.find({
+            userId: userObjectId,
+            _id: { $in: Array.from(crateIdSet).map((id) => new Types.ObjectId(id)) },
+        })
+            .select("_id name source")
+            .lean();
+        for (const crate of crates) {
+            crateLookup.set(crate._id.toString(), {
+                name: crate.name,
+                source: (crate.source as CrateSource) ?? "serato_crate",
+            });
+        }
+    }
+
+    const tracks: LibraryTrackSearchItemDTO[] = pageRows.map((row) => {
+        const crateIdStr = row.crateId.toString();
+        const crateInfo = crateLookup.get(crateIdStr);
+        return {
+            ...serializeCrateTrack(row),
+            crateId: crateIdStr,
+            crateName: crateInfo?.name ?? null,
+            crateSource: crateInfo?.source ?? null,
+        };
+    });
+
+    return {
+        tracks,
+        pagination: {
+            limit,
+            hasMore,
+            nextCursor,
+        },
+    };
 }
 
 export async function listUserCrates(
@@ -1816,6 +2526,8 @@ export async function deleteUserCrate(
         detachCratesFromConnections(userObjectId, [deletedCrate._id]),
     ]);
 
+    invalidateLibraryTrendsCache(userObjectId);
+
     return { deletedCrateId: deletedCrate._id.toString() };
 }
 
@@ -1833,9 +2545,213 @@ export async function clearUserLibrary(userId: string | Types.ObjectId): Promise
         LibraryImport.deleteMany({ userId: userObjectId }),
     ]);
 
+    invalidateLibraryTrendsCache(userObjectId);
+
     return {
         deletedCrates: cratesResult.deletedCount ?? 0,
         deletedTracks: tracksResult.deletedCount ?? 0,
         deletedConnections: connectionsResult.deletedCount ?? 0,
     };
+}
+
+export interface CrateOverlapSummary {
+    hasLibrary: boolean;
+    matchedPlayedCount: number;
+    totalPlayedCount: number;
+    percentage: number | null;
+}
+
+export async function computeCrateOverlapForPlayedTracks(
+    userId: string | Types.ObjectId,
+    playedTracks: Array<{ title: string; artist: string; playCount: number }>,
+    options: { precheckedHasLibrary?: boolean } = {},
+): Promise<CrateOverlapSummary> {
+    const userObjectId = toObjectId(userId, "user ID");
+    const totalPlayedCount = playedTracks.reduce((sum, item) => sum + item.playCount, 0);
+
+    const hasLibrary =
+        options.precheckedHasLibrary !== undefined
+            ? options.precheckedHasLibrary
+            : Boolean(await CrateTrack.exists({ userId: userObjectId }));
+
+    if (!hasLibrary || totalPlayedCount === 0) {
+        return {
+            hasLibrary,
+            matchedPlayedCount: 0,
+            totalPlayedCount,
+            percentage: null,
+        };
+    }
+
+    const parsedTracks = playedTracks.map((item) => ({
+        playCount: item.playCount,
+        ...buildQueryCandidateFingerprints(item.artist || "Unknown Artist", item.title || ""),
+    }));
+
+    const allCandidateFingerprints = new Set<string>();
+    for (const item of parsedTracks) {
+        for (const fp of item.candidates) {
+            allCandidateFingerprints.add(fp);
+        }
+    }
+
+    const matchedFingerprints = new Set<string>();
+    const candidateChunks = chunkArray(
+        Array.from(allCandidateFingerprints),
+        FINGERPRINT_QUERY_BATCH_SIZE,
+    );
+    await runBatchesWithConcurrency(candidateChunks, WRITE_BATCH_CONCURRENCY, async (chunk) => {
+        const rows = await CrateTrack.find({
+            userId: userObjectId,
+            fingerprint: { $in: chunk },
+        })
+            .select("fingerprint")
+            .lean<Array<{ fingerprint: string }>>();
+        for (const row of rows) {
+            matchedFingerprints.add(row.fingerprint);
+        }
+    });
+
+    let matchedPlayedCount = 0;
+    const unmatchedItems: typeof parsedTracks = [];
+    const unmatchedArtists = new Set<string>();
+
+    for (const item of parsedTracks) {
+        if (item.candidates.some((fp) => matchedFingerprints.has(fp))) {
+            matchedPlayedCount += item.playCount;
+        } else {
+            unmatchedItems.push(item);
+            for (const normArtist of item.normalizedArtists) {
+                unmatchedArtists.add(normArtist);
+            }
+        }
+    }
+
+    if (unmatchedItems.length > 0 && unmatchedArtists.size > 0) {
+        const matchedArtistBaseTitleKeys = new Set<string>();
+        const artistChunks = chunkArray(Array.from(unmatchedArtists), FINGERPRINT_QUERY_BATCH_SIZE);
+        await runBatchesWithConcurrency(artistChunks, WRITE_BATCH_CONCURRENCY, async (chunk) => {
+            const artistRows = await CrateTrack.find({
+                userId: userObjectId,
+                normalizedArtist: { $in: chunk },
+            })
+                .select("normalizedArtist title")
+                .lean<Array<{ normalizedArtist: string; title: string }>>();
+            for (const row of artistRows) {
+                const baseTitleNorm = normalizeTrackText(stripBaseTrackTitle(row.title));
+                matchedArtistBaseTitleKeys.add(`${row.normalizedArtist}::${baseTitleNorm}`);
+            }
+        });
+
+        for (const item of unmatchedItems) {
+            const matched = item.normalizedArtists.some((normArtist) =>
+                matchedArtistBaseTitleKeys.has(`${normArtist}::${item.baseTitleNormalized}`),
+            );
+            if (matched) {
+                matchedPlayedCount += item.playCount;
+            }
+        }
+    }
+
+    const percentage = Math.round((matchedPlayedCount / totalPlayedCount) * 1000) / 10;
+
+    return {
+        hasLibrary: true,
+        matchedPlayedCount,
+        totalPlayedCount,
+        percentage,
+    };
+}
+
+export async function filterTracksMissingFromLibrary<
+    T extends { title: string; artist: string },
+>(
+    userId: string | Types.ObjectId,
+    tracks: T[],
+    options: { precheckedHasLibrary?: boolean } = {},
+): Promise<{ hasLibrary: boolean; missing: T[] }> {
+    const userObjectId = toObjectId(userId, "user ID");
+    const hasLibrary =
+        options.precheckedHasLibrary !== undefined
+            ? options.precheckedHasLibrary
+            : Boolean(await CrateTrack.exists({ userId: userObjectId }));
+
+    if (!hasLibrary || tracks.length === 0) {
+        return { hasLibrary, missing: [] };
+    }
+
+    const parsedTracks = tracks.map((track, index) => ({
+        index,
+        track,
+        ...buildQueryCandidateFingerprints(track.artist || "Unknown Artist", track.title || ""),
+    }));
+
+    const allCandidateFingerprints = new Set<string>();
+    for (const item of parsedTracks) {
+        for (const fp of item.candidates) {
+            allCandidateFingerprints.add(fp);
+        }
+    }
+
+    const matchedFingerprints = new Set<string>();
+    const candidateChunks = chunkArray(
+        Array.from(allCandidateFingerprints),
+        FINGERPRINT_QUERY_BATCH_SIZE,
+    );
+    await runBatchesWithConcurrency(candidateChunks, WRITE_BATCH_CONCURRENCY, async (chunk) => {
+        const rows = await CrateTrack.find({
+            userId: userObjectId,
+            fingerprint: { $in: chunk },
+        })
+            .select("fingerprint")
+            .lean<Array<{ fingerprint: string }>>();
+        for (const row of rows) {
+            matchedFingerprints.add(row.fingerprint);
+        }
+    });
+
+    const unmatchedItems: typeof parsedTracks = [];
+    const unmatchedArtists = new Set<string>();
+
+    for (const item of parsedTracks) {
+        if (!item.candidates.some((fp) => matchedFingerprints.has(fp))) {
+            unmatchedItems.push(item);
+            for (const normArtist of item.normalizedArtists) {
+                unmatchedArtists.add(normArtist);
+            }
+        }
+    }
+
+    if (unmatchedItems.length === 0) {
+        return { hasLibrary: true, missing: [] };
+    }
+
+    const matchedArtistBaseTitleKeys = new Set<string>();
+    if (unmatchedArtists.size > 0) {
+        const artistChunks = chunkArray(Array.from(unmatchedArtists), FINGERPRINT_QUERY_BATCH_SIZE);
+        await runBatchesWithConcurrency(artistChunks, WRITE_BATCH_CONCURRENCY, async (chunk) => {
+            const artistRows = await CrateTrack.find({
+                userId: userObjectId,
+                normalizedArtist: { $in: chunk },
+            })
+                .select("normalizedArtist title")
+                .lean<Array<{ normalizedArtist: string; title: string }>>();
+            for (const row of artistRows) {
+                const baseTitleNorm = normalizeTrackText(stripBaseTrackTitle(row.title));
+                matchedArtistBaseTitleKeys.add(`${row.normalizedArtist}::${baseTitleNorm}`);
+            }
+        });
+    }
+
+    const missing: T[] = [];
+    for (const item of unmatchedItems) {
+        const matched = item.normalizedArtists.some((normArtist) =>
+            matchedArtistBaseTitleKeys.has(`${normArtist}::${item.baseTitleNormalized}`),
+        );
+        if (!matched) {
+            missing.push(item.track);
+        }
+    }
+
+    return { hasLibrary: true, missing };
 }
