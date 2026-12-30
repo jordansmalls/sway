@@ -5,6 +5,11 @@ import {
     exportTracklistJson,
     exportTracklistCsv,
     exportTracklistTxt,
+    exportTracklistM3u,
+    exportTracklistRekordbox,
+    exportCustomTracklistJson,
+    exportCustomTracklistCsv,
+    exportCustomTracklistTxt,
     exportRoomRequestsJson,
     exportRoomRequestsCsv,
     exportRoomRequestsTxt,
@@ -12,6 +17,26 @@ import {
 
 const router = express.Router();
 
+/**
+ * @desc    Export Custom Tracklist JSON
+ * @route   GET /api/exports/tracklists/:id/json
+ * @access  PRIVATE
+ */
+router.get("/tracklists/:id/json", protect, djLimiter, exportCustomTracklistJson);
+
+/**
+ * @desc    Export Custom Tracklist CSV
+ * @route   GET /api/exports/tracklists/:id/csv
+ * @access  PRIVATE
+ */
+router.get("/tracklists/:id/csv", protect, djLimiter, exportCustomTracklistCsv);
+
+/**
+ * @desc    Export Custom Tracklist Plain text
+ * @route   GET /api/exports/tracklists/:id/txt
+ * @access  PRIVATE
+ */
+router.get("/tracklists/:id/txt", protect, djLimiter, exportCustomTracklistTxt);
 
 /**
  * @desc    Export Room Tracklist JSON (Played songs only)
@@ -35,6 +60,20 @@ router.get("/:roomId/tracklist/csv", protect, djLimiter, exportTracklistCsv);
  */
 
 router.get("/:roomId/tracklist/txt", protect, djLimiter, exportTracklistTxt);
+
+/**
+ * @desc    Export Room Tracklist M3U (Played songs only)
+ * @route   GET /api/exports/:roomCode/tracklist/m3u
+ * @access  PRIVATE
+ */
+router.get("/:roomCode/tracklist/m3u", protect, djLimiter, exportTracklistM3u);
+
+/**
+ * @desc    Export Room Tracklist Rekordbox XML (Played songs only)
+ * @route   GET /api/exports/:roomCode/tracklist/rekordbox
+ * @access  PRIVATE
+ */
+router.get("/:roomCode/tracklist/rekordbox", protect, djLimiter, exportTracklistRekordbox);
 
 /**
  * @desc    Exporting a Room's Requests as JSON

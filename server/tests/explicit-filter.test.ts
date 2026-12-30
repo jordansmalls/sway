@@ -49,7 +49,7 @@ describe("Explicit filter on requests", () => {
         vi.mocked(getSpotifyTrack).mockResolvedValueOnce(canonical(true));
 
         const response = await add(roomId).expect(422);
-        expect(response.body).toEqual({ success: false, error: "Unprocessable Entity: explicit track", message: "This room isn't accepting explicit songs." });
+        expect(response.body).toEqual({ success: false, code: "EXPLICIT_BLOCKED", error: "Unprocessable Entity: explicit track", message: "This room isn't accepting explicit songs." });
         await expectNothingWritten();
     });
 
@@ -141,7 +141,7 @@ describe("Explicit filter on requests", () => {
             .set("Cookie", [dj, `sway_guest=${randomUUID()}`])
             .send({ roomId, track })
             .expect(422);
-        expect(response.body).toEqual({ success: false, error: "Unprocessable Entity: explicit track", message: "This room isn't accepting explicit songs." });
+        expect(response.body).toEqual({ success: false, code: "EXPLICIT_BLOCKED", error: "Unprocessable Entity: explicit track", message: "This room isn't accepting explicit songs." });
         await expectNothingWritten();
     });
 
@@ -281,6 +281,7 @@ describe("Explicit filter on requests", () => {
         expect(response.status).toBe(409);
         expect(response.body).toEqual({
             success: false,
+            code: "ROOM_ENDED",
             error: "Conflict - room has ended",
             message: "This room has ended and is no longer accepting requests.",
         });

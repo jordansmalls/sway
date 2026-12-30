@@ -23,6 +23,8 @@ const roomSchema = Schema.create(
             trim: true,
             index: 1,
         },
+        // Not `select: false`: room-qr tests read it from `findById` and
+        // `Room.generateRoomQr`; sensitive/inactive room endpoints exclude it explicitly.
         roomQr: {
             type: String,
             required: false,
@@ -31,7 +33,6 @@ const roomSchema = Schema.create(
             type: Schema.Types.ObjectId,
             required: true,
             ref: "User",
-            index: 1,
         },
         active: {
             type: Boolean,
@@ -45,9 +46,43 @@ const roomSchema = Schema.create(
             type: Date,
             default: null,
         },
+        preEventMode: {
+            type: Boolean,
+            default: false,
+        },
+        crateOnlyMode: {
+            type: Boolean,
+            default: false,
+        },
+        doNotPlay: {
+            tracks: {
+                type: [
+                    {
+                        spotifyTrackId: { type: String, trim: true, default: null },
+                        title: { type: String, trim: true, required: true, maxlength: 200 },
+                        artist: { type: String, trim: true, default: "", maxlength: 200 },
+                    },
+                ],
+                default: [],
+            },
+            artists: {
+                type: [{ type: String, trim: true, maxlength: 120 }],
+                default: [],
+            },
+        },
         allowExplicit: {
             type: Boolean,
             default: true,
+        },
+        acceptingRequests: {
+            type: Boolean,
+            default: true,
+        },
+        maxPendingPerGuest: {
+            type: Number,
+            default: 5,
+            min: 1,
+            max: 50,
         },
         uniqueGuests: {
             type: Number,
@@ -86,6 +121,7 @@ roomSchema.index({ roomCreator: 1, active: 1 }, {
     unique: true,
     partialFilterExpression: { active: true },
 });
+roomSchema.index({ roomCreator: 1, active: -1, createdAt: -1 });
 
 const Room = mongoose.model("Room", roomSchema);
 export default Room;

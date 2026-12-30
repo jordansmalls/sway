@@ -17,7 +17,7 @@ import {
   useUsernameAvailabilityQuery,
 } from '@/api/auth';
 import { useDebouncedValue } from '@/hooks/use-debounced-value';
-import { toast } from 'sonner';
+import { toast } from '@/lib/toast';
 
 
 
@@ -52,10 +52,14 @@ export function CreateUsernameForm({
 
     try {
       await createUsernameMutation.mutateAsync({ username });
-      toast.success(`${username} has a nice ring to it.`, { description: "Welcome to Sway, let's get this party started." })
+      toast.success(`${username} has a nice ring to it!`, {
+        description: "Welcome to Sway. Let's get this party started.",
+      })
       navigate("/");
     } catch (err) {
-      toast.error("Oops! Something went wrong.", { description: "We were unable to create your username, please try again." })
+      toast.error("Oops. Couldn't save username.", {
+        description: "We were unable to create your username. Please try again.",
+      })
       setFormError(getApiErrorMessage(err, "Unable to create your username."));
     }
   }

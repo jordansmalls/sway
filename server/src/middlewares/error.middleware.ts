@@ -35,6 +35,7 @@ const errorHandler: ErrorRequestHandler = (err, req, res, next) => {
         // http-errors marks 4xx messages as safe to show; anything else gets a generic message.
         return res.status(status).json({
             success: false,
+            ...(err.expose && typeof err.code === "string" ? { code: err.code } : {}),
             error: STATUS_CODES[status] ?? "Client Error",
             message: err.expose && err.message ? err.message : "The request could not be processed.",
         });

@@ -56,7 +56,7 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
 } from "@/components/ui/sidebar"
-import { toast } from "sonner"
+import { toast } from "@/lib/toast"
 import { NavUser } from "./nav-user"
 import { SwayLogo } from "@/components/sway-logo"
 import { useDemoSession } from "@/components/demo/demo-context"
@@ -170,13 +170,13 @@ export function AppSidebar({
       await deleteRoomMutation.mutateAsync({
         roomId: roomToDelete._id,
       })
-      toast.success("Room deleted", {
+      toast.success("Room Deleted.", {
         description: `${roomToDelete.roomName} has been permanently deleted.`,
       })
       setRoomToDelete(null)
     } catch (error) {
       console.error("Error deleting room:", error)
-      toast.error("Failed to delete room", {
+      toast.error("Oops. Couldn't delete room.", {
         description: getApiErrorMessage(error, "Please try again."),
       })
     }

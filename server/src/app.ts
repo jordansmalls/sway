@@ -21,14 +21,29 @@ import libraryRouter from "./routes/library.routes";
 import demoRouter from "./demo/demo.routes";
 import tracklistRouter from "./routes/tracklist.routes";
 import usageRouter from "./routes/usage.routes";
+import mediaRouter from "./routes/media.routes";
 
 export const app = express();
+
+app.disable("x-powered-by");
 
 // Railway terminates TLS one proxy hop before the app. This keeps secure
 // request metadata and IP-based rate limits accurate without trusting every hop.
 if (config.node_env === "production") app.set("trust proxy", 1);
 
 const defaultJsonParser = express.json();
+
+// Baseline security headers for every response, including errors and static payloads.
+app.use((_req, res, next) => {
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("X-Frame-Options", "DENY");
+    res.setHeader("Referrer-Policy", "no-referrer");
+    res.setHeader("X-DNS-Prefetch-Control", "off");
+    if (config.node_env === "production") {
+        res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+    }
+    next();
+});
 
 // Log first so body-parser failures (malformed or oversized JSON) still get a request ID and a completion line.
 app.use(httpLogger);
@@ -61,6 +76,7 @@ app.use("/api/global", globalRouter);
 app.use("/api/library", libraryRouter);
 app.use("/api/tracklists", tracklistRouter);
 app.use("/api/usage", usageRouter);
+app.use("/api/media", mediaRouter);
 app.use(notFound);
 
 app.use(errorHandler);

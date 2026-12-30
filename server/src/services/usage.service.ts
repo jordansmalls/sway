@@ -369,13 +369,15 @@ async function collectAiUsageEntries(
     userId: Types.ObjectId,
     start: Date,
     end: Date,
+    inclusiveEnd = false,
 ): Promise<CountedUsageEntry[]> {
+    const timeFilter = inclusiveEnd ? { $gte: start, $lte: end } : { $gte: start, $lt: end };
     const [events, userRoomIds] = await Promise.all([
         UsageEvent.find({
             userId,
             category: "ai",
             status: "completed",
-            createdAt: { $gte: start, $lt: end },
+            createdAt: timeFilter,
         })
             .select("type resourceId credits tokens createdAt")
             .lean(),
@@ -386,7 +388,7 @@ async function collectAiUsageEntries(
         ? await RoomRecap.find({
               roomId: { $in: userRoomIds },
               aiStatus: "ready",
-              updatedAt: { $gte: start, $lt: end },
+              updatedAt: timeFilter,
           })
               .select("roomId updatedAt generatedAt")
               .lean()
@@ -539,7 +541,7 @@ export async function checkAiFeatureAllowance(
 
     const [cycleAiEntries, rollingAiEntries] = await Promise.all([
         collectAiUsageEntries(objectId, billingWindow.start, billingWindow.end),
-        collectAiUsageEntries(objectId, aiWindow.start, aiWindow.end),
+        collectAiUsageEntries(objectId, aiWindow.start, aiWindow.end, true),
     ]);
 
     const insightsUsed = cycleAiEntries.filter((e) => isAiInsightEventType(e.type)).length;
@@ -638,7 +640,7 @@ export async function getAccountUsageSummary(
     ] = await Promise.all([
         collectRoomUsageEntries(objectId, billingWindow.start, billingWindow.end),
         collectAiUsageEntries(objectId, billingWindow.start, billingWindow.end),
-        collectAiUsageEntries(objectId, aiWindow.start, aiWindow.end),
+        collectAiUsageEntries(objectId, aiWindow.start, aiWindow.end, true),
         collectRoomUsageEntries(objectId, chartStart, chartUpperExclusive),
         collectAiUsageEntries(objectId, chartStart, chartUpperExclusive),
         Room.countDocuments({ roomCreator: objectId, active: true }),

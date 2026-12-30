@@ -1,6 +1,6 @@
 import * as React from "react"
 import { ArrowDown, ArrowUp, Plus, RefreshCw, Trash2 } from "lucide-react"
-import { toast } from "sonner"
+import { toast } from "@/lib/toast"
 
 import { getApiErrorMessage } from "@/api/client"
 import { useCreateTracklistMutation, useTracklistDetailQuery, useUpdateTracklistMutation, type TracklistSummary } from "@/api/tracklists"
@@ -263,15 +263,19 @@ export function TracklistEditorDialog({ open, onOpenChange, tracklist, onSaved }
     try {
       if (tracklist) {
         await updateMutation.mutateAsync({ tracklistId: tracklist._id, ...input })
-        toast.success("Tracklist updated")
+        toast.success("Tracklist Updated!", {
+          description: `Changes to "${input.title}" have been saved.`,
+        })
       } else {
         await createMutation.mutateAsync(input)
-        toast.success("Tracklist created")
+        toast.success("Tracklist Created!", {
+          description: `"${input.title}" has been added to your tracklists.`,
+        })
       }
       onOpenChange(false)
       onSaved?.()
     } catch (error) {
-      toast.error(tracklist ? "Could not update tracklist" : "Could not create tracklist", {
+      toast.error(tracklist ? "Oops. Couldn't update tracklist." : "Oops. Couldn't create tracklist.", {
         description: getApiErrorMessage(error, "Please try again."),
       })
     }

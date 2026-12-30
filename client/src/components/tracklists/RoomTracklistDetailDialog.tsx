@@ -37,7 +37,7 @@ export function RoomTracklistDetailDialog({ roomTracklist, open, onOpenChange }:
           <>
             <div className="relative h-36 overflow-hidden bg-gradient-to-br from-indigo-500/20 via-violet-500/10 to-cyan-400/15 sm:h-48">
               {coverArtUrl ? (
-                <img src={coverArtUrl} alt="" className="h-full w-full object-cover" />
+                <img src={coverArtUrl} alt="" loading="lazy" decoding="async" className="h-full w-full object-cover" />
               ) : (
                 <div className="flex h-full items-center justify-center">
                   <Music2 className="size-12 text-primary/50" />
@@ -125,7 +125,7 @@ export function RoomTracklistDetailDialog({ roomTracklist, open, onOpenChange }:
                               <div className="flex items-center gap-3">
                                 <div className="size-9 shrink-0 overflow-hidden rounded-md bg-muted">
                                   {albumArtUrl ? (
-                                    <img src={albumArtUrl} alt="" className="size-full object-cover" />
+                                    <img src={albumArtUrl} alt="" loading="lazy" decoding="async" className="size-full object-cover" />
                                   ) : (
                                     <div className="grid size-full place-items-center">
                                       <Music2 className="size-3.5 text-muted-foreground" />

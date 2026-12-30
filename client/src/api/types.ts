@@ -10,6 +10,18 @@ export type RoomViewerRole = "owner" | "moderator" | "pending_moderator" | null
 
 export type UserFeatureFlags = {
   moderators: boolean
+  recapShareCard?: boolean
+}
+
+export type DoNotPlayTrack = {
+  spotifyTrackId?: string | null
+  title: string
+  artist: string
+}
+
+export type DoNotPlayList = {
+  tracks: DoNotPlayTrack[]
+  artists: string[]
 }
 
 export type User = {
@@ -22,6 +34,7 @@ export type User = {
   hasUsername: boolean
   accountRole?: AccountRole
   featureFlags?: UserFeatureFlags
+  defaultDoNotPlay?: DoNotPlayList
   admin?: boolean
   createdAt: string
   updatedAt: string
@@ -37,6 +50,11 @@ export type Room = {
   viewerRole?: RoomViewerRole
   active: boolean
   allowExplicit: boolean
+  preEventMode?: boolean
+  crateOnlyMode?: boolean
+  acceptingRequests?: boolean
+  maxPendingPerGuest?: number
+  doNotPlay?: DoNotPlayList
   liveGuests?: number
   uniqueGuests?: number
   peakConcurrentGuests?: number

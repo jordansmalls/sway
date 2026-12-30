@@ -1,6 +1,6 @@
 import * as React from "react"
 import { AlertCircle, ArrowRight, Layers, ListMusic, Plus, RefreshCw, Search } from "lucide-react"
-import { toast } from "sonner"
+import { toast } from "@/lib/toast"
 
 import { getApiErrorMessage } from "@/api/client"
 import {
@@ -83,9 +83,15 @@ export default function Tracklists() {
     setPendingVisibilityIds((current) => new Set(current).add(item._id))
     try {
       await updateMutation.mutateAsync({ tracklistId: item._id, visibility: isPublic ? "public" : "private" })
-      toast.success(isPublic ? "Tracklist is public" : "Tracklist is private")
+      toast.success(isPublic ? "Tracklist Is Public!" : "Tracklist Is Private.", {
+        description: isPublic
+          ? `"${item.title}" is now visible to everyone on Sway.`
+          : `"${item.title}" is now only visible to you.`,
+      })
     } catch (error) {
-      toast.error("Could not change visibility", { description: getApiErrorMessage(error, "Please try again.") })
+      toast.error("Oops. Couldn't change visibility.", {
+        description: getApiErrorMessage(error, "Something went wrong, please try again."),
+      })
     } finally {
       setPendingVisibilityIds((current) => {
         const next = new Set(current)
@@ -99,7 +105,9 @@ export default function Tracklists() {
     if (!deleting) return
     try {
       await deleteMutation.mutateAsync(deleting._id)
-      toast.success("Tracklist deleted", { description: `${deleting.title} was permanently deleted.` })
+      toast.success("Tracklist Deleted.", {
+        description: `${deleting.title} has been permanently deleted.`,
+      })
       if (selected?._id === deleting._id) {
         setDetailOpen(false)
         setSelected(null)
@@ -110,7 +118,9 @@ export default function Tracklists() {
       }
       setDeleting(null)
     } catch (error) {
-      toast.error("Could not delete tracklist", { description: getApiErrorMessage(error, "Please try again.") })
+      toast.error("Oops! Something went wrong.", {
+        description: getApiErrorMessage(error, "We're having trouble, please try again."),
+      })
     }
   }
 

@@ -84,10 +84,54 @@ export type AnalyticsSong = {
   latestPlayedAt: string | null
 }
 
+export type AnalyticsCrateOverlap = {
+  hasLibrary: boolean
+  matchedPlayedCount: number
+  totalPlayedCount: number
+  percentage: number | null
+}
+
 export type AnalyticsTotals = {
   roomsHosted: number
   requestsReceived: number
   requestsPlayed: number
+  totalDurationMs?: number
+  totalMinutesPlayed?: number
+  trackedPlayedCount?: number
+  crateOverlap?: AnalyticsCrateOverlap
+}
+
+export function formatAnalyticsPlaytime(
+  totals?: Pick<AnalyticsTotals, "totalMinutesPlayed" | "totalDurationMs">
+): string {
+  const durationMs =
+    typeof totals?.totalDurationMs === "number" &&
+    Number.isFinite(totals.totalDurationMs) &&
+    totals.totalDurationMs > 0
+      ? totals.totalDurationMs
+      : 0
+
+  const rawMinutes =
+    typeof totals?.totalMinutesPlayed === "number" &&
+    Number.isFinite(totals.totalMinutesPlayed) &&
+    totals.totalMinutesPlayed > 0
+      ? totals.totalMinutesPlayed
+      : durationMs > 0
+        ? Math.round(durationMs / 60_000)
+        : 0
+
+  if (rawMinutes <= 0) {
+    return durationMs > 0 ? "< 1 min" : "0 min"
+  }
+
+  const roundedMinutes = Math.round(rawMinutes)
+  if (roundedMinutes < 60) {
+    return `${roundedMinutes} min`
+  }
+
+  const hours = Math.floor(roundedMinutes / 60)
+  const remainingMinutes = roundedMinutes % 60
+  return remainingMinutes > 0 ? `${hours}h ${remainingMinutes}m` : `${hours}h`
 }
 
 export type AnalyticsSummaryResponse = {

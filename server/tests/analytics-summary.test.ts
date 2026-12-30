@@ -6,6 +6,7 @@ import { app } from "../src/app";
 import User from "../src/models/user.model";
 import Room from "../src/models/room.model";
 import SongRequest from "../src/models/request.model";
+import { ingestLibraryMetadata } from "../src/services/library-import.service";
 
 const JWT_SECRET = "testsecretjwt_supersecure_32bytes_1234567";
 
@@ -19,6 +20,7 @@ const makeTrack = (
     title: string,
     artist: string,
     explicit?: boolean,
+    durationMs?: number,
 ) => ({
     spotifyTrackId: id,
     title,
@@ -27,6 +29,7 @@ const makeTrack = (
     spotifyLink: `https://open.spotify.com/track/${id}`,
     spotifyURI: `spotify:track:${id}`,
     ...(explicit === undefined ? {} : { explicit }),
+    ...(durationMs === undefined ? {} : { durationMs }),
 });
 
 const createUser = async (username: string) =>
@@ -238,6 +241,15 @@ describe("Analytics summary, public profile, and user controller fixes", () => {
                 roomsHosted: 2,
                 requestsReceived: 20,
                 requestsPlayed: 17,
+                totalDurationMs: 0,
+                totalMinutesPlayed: 0,
+                trackedPlayedCount: 0,
+                crateOverlap: {
+                    hasLibrary: false,
+                    matchedPlayedCount: 0,
+                    totalPlayedCount: 17,
+                    percentage: null,
+                },
             });
 
             // Most played artists (top 5): Artist Two (3 + 6 = 9), Artist Four (2), Artist One (2), Artist Three (2), Artist Five (1)
@@ -314,6 +326,15 @@ describe("Analytics summary, public profile, and user controller fixes", () => {
                     roomsHosted: 0,
                     requestsReceived: 0,
                     requestsPlayed: 0,
+                    totalDurationMs: 0,
+                    totalMinutesPlayed: 0,
+                    trackedPlayedCount: 0,
+                    crateOverlap: {
+                        hasLibrary: false,
+                        matchedPlayedCount: 0,
+                        totalPlayedCount: 0,
+                        percentage: null,
+                    },
                 },
                 mostPlayedArtists: [],
                 mostRequestedSongs: [],
@@ -341,11 +362,113 @@ describe("Analytics summary, public profile, and user controller fixes", () => {
                     roomsHosted: 1,
                     requestsReceived: 0,
                     requestsPlayed: 0,
+                    totalDurationMs: 0,
+                    totalMinutesPlayed: 0,
+                    trackedPlayedCount: 0,
+                    crateOverlap: {
+                        hasLibrary: false,
+                        matchedPlayedCount: 0,
+                        totalPlayedCount: 0,
+                        percentage: null,
+                    },
                 },
                 mostPlayedArtists: [],
                 mostRequestedSongs: [],
                 mostPlayedSongs: [],
                 mostUpvotedSongs: [],
+            });
+        });
+
+        it("computes totalDurationMs, totalMinutesPlayed, trackedPlayedCount, and live crateOverlap", async () => {
+            const dj = await createUser("crate_overlap_dj");
+            await ingestLibraryMetadata(dj._id, {
+                source: "serato",
+                crates: [
+                    {
+                        name: "Peak Hour",
+                        source: "serato_crate",
+                        tracks: [
+                            { title: "One More Time", artist: "Daft Punk", bpm: 123 },
+                            { title: "Latch (Clean)", artist: "Disclosure", bpm: 122 },
+                        ],
+                    },
+                ],
+            });
+
+            // Before hosting any rooms, hasLibrary should already be true with percentage: null.
+            const beforeRoomsRes = await request(app).get(`/api/analytics/${dj._id}/summary`);
+            expect(beforeRoomsRes.status).toBe(200);
+            expect(beforeRoomsRes.body.totals.crateOverlap).toEqual({
+                hasLibrary: true,
+                matchedPlayedCount: 0,
+                totalPlayedCount: 0,
+                percentage: null,
+            });
+
+            const room = await Room.create({
+                roomName: "Crate Night",
+                roomDescription: "Overlap test",
+                roomCode: "CRATE",
+                roomCreator: dj._id,
+                active: false,
+            });
+
+            await SongRequest.insertMany([
+                // Exact match played twice (240s + 240s = 480_000ms)
+                {
+                    roomId: room._id,
+                    status: "played",
+                    votes: 4,
+                    playedAt: new Date("2026-06-02T20:00:00.000Z"),
+                    track: makeTrack("t-1", "One More Time", "Daft Punk", false, 240_000),
+                },
+                {
+                    roomId: room._id,
+                    status: "played",
+                    votes: 2,
+                    playedAt: new Date("2026-06-02T20:10:00.000Z"),
+                    track: makeTrack("t-1", "One More Time", "Daft Punk", false, 240_000),
+                },
+                // Artist + base-title fallback match ("Latch" matches "Latch (Clean)"), 210_000ms
+                {
+                    roomId: room._id,
+                    status: "played",
+                    votes: 5,
+                    playedAt: new Date("2026-06-02T20:20:00.000Z"),
+                    track: makeTrack("t-2", "Latch", "Disclosure", false, 210_000),
+                },
+                // Played song NOT in crate, missing durationMs (legacy row -> trackedPlayedCount stays 3)
+                {
+                    roomId: room._id,
+                    status: "played",
+                    votes: 3,
+                    playedAt: new Date("2026-06-02T20:30:00.000Z"),
+                    track: makeTrack("t-3", "Unowned Song", "Other Artist", false),
+                },
+                // Pending song with durationMs must NOT count toward totalDurationMs or crateOverlap
+                {
+                    roomId: room._id,
+                    status: "pending",
+                    votes: 9,
+                    track: makeTrack("t-4", "One More Time", "Daft Punk", false, 999_000),
+                },
+            ]);
+
+            const res = await request(app).get(`/api/analytics/${dj._id}/summary`);
+            expect(res.status).toBe(200);
+            expect(res.body.totals).toEqual({
+                roomsHosted: 1,
+                requestsReceived: 5,
+                requestsPlayed: 4,
+                totalDurationMs: 690_000,
+                totalMinutesPlayed: 12, // Math.round(690_000 / 60_000) = Math.round(11.5) = 12
+                trackedPlayedCount: 3,
+                crateOverlap: {
+                    hasLibrary: true,
+                    matchedPlayedCount: 3,
+                    totalPlayedCount: 4,
+                    percentage: 75,
+                },
             });
         });
 
@@ -421,6 +544,9 @@ describe("Analytics summary, public profile, and user controller fixes", () => {
                 roomsHosted: 1,
                 requestsReceived: 2,
                 requestsPlayed: 1,
+                totalDurationMs: 0,
+                totalMinutesPlayed: 0,
+                trackedPlayedCount: 0,
             });
             expect(res.body.songs.mostRequested).toHaveLength(2);
             expect(res.body.songs.mostPlayed).toHaveLength(1);

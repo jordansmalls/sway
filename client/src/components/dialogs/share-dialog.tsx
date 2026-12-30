@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import {
@@ -16,7 +16,7 @@ import { Label } from '@/components/ui/label';
 import RoomQrCodeAdmin from './room-qr-code-admin';
 import type { Room } from '@/api/types';
 import { Check, Copy, Send } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/lib/toast';
 import { useDemoSession } from '@/components/demo/demo-context';
 
 
@@ -33,17 +33,37 @@ export function ShareDialog({
 }: ShareDialogProps) {
   const demo = useDemoSession();
   const [copied, setCopied] = useState(false);
+  const copiedTimeoutRef = useRef<number | null>(null);
   const origin = typeof window !== 'undefined' ? window.location.origin : 'https://app.sway.onl';
   const shareLink = `${origin}/room/${roomCode}`;
+
+  useEffect(() => {
+    return () => {
+      if (copiedTimeoutRef.current !== null) {
+        window.clearTimeout(copiedTimeoutRef.current);
+        copiedTimeoutRef.current = null;
+      }
+    };
+  }, []);
 
   const handleCopy = async () => {
     try {
       await navigator.clipboard.writeText(shareLink);
+      if (copiedTimeoutRef.current !== null) {
+        window.clearTimeout(copiedTimeoutRef.current);
+      }
       setCopied(true);
-      toast.success('Link copied to clipboard');
-      window.setTimeout(() => setCopied(false), 2000);
+      toast.success('Copied to Clipboard.', {
+        description: 'Share the link with guests so they can join and request tracks.',
+      });
+      copiedTimeoutRef.current = window.setTimeout(() => {
+        setCopied(false);
+        copiedTimeoutRef.current = null;
+      }, 2000);
     } catch {
-      toast.error('Unable to copy link. Copy it manually instead.');
+      toast.error("Oops. Couldn't copy link.", {
+        description: 'Your browser blocked clipboard access. Please copy the room link manually instead.',
+      });
     }
   };
 

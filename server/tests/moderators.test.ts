@@ -105,7 +105,10 @@ describe("Multi-tenant room moderators and booth chat", () => {
 
         const unflagged = await registerWithUsername("plain@example.com", "plain_dj", undefined, false);
         const meBefore = await request(app).get("/api/users/me").set("Cookie", unflagged.cookie).expect(200);
-        expect(meBefore.body.user.featureFlags).toEqual({ moderators: false });
+        expect(meBefore.body.user.featureFlags).toEqual({
+            moderators: false,
+            recapShareCard: false,
+        });
 
         const { roomId, roomCode } = await createRoomFor(unflagged, "Plain Room");
         const reqId = await createSongRequest(roomId, "trk-flag");
@@ -156,7 +159,10 @@ describe("Multi-tenant room moderators and booth chat", () => {
             .send({ code: "mods" })
             .expect(200);
         expect(enabledRes.body.enabled).toBe(true);
-        expect(enabledRes.body.user.featureFlags).toEqual({ moderators: true });
+        expect(enabledRes.body.user.featureFlags).toEqual({
+            moderators: true,
+            recapShareCard: false,
+        });
 
         await request(app).get("/api/rooms/moderated").set("Cookie", unflagged.cookie).expect(200);
 
@@ -172,7 +178,10 @@ describe("Multi-tenant room moderators and booth chat", () => {
             .send({ code: "mods" })
             .expect(200);
         expect(disabledRes.body.enabled).toBe(false);
-        expect(disabledRes.body.user.featureFlags).toEqual({ moderators: false });
+        expect(disabledRes.body.user.featureFlags).toEqual({
+            moderators: false,
+            recapShareCard: false,
+        });
         expect(disabledRes.body.user.accountRole).toBe("dj");
     });
 

@@ -37,6 +37,14 @@ let mostPlayedTracksCache: any[] | null = null;
 let mostPlayedTracksCacheTime = 0;
 
 const CACHE_DURATION = 5 * 24 * 60 * 60 * 1000; // 5 days in milliseconds
+const TOTAL_COUNTS_CACHE_DURATION = 5 * 60 * 1000; // 5 minutes
+
+let totalSongsRequestedCache: number | null = null;
+let totalSongsRequestedCacheTime = 0;
+let totalRoomsCreatedCache: number | null = null;
+let totalRoomsCreatedCacheTime = 0;
+
+const cacheEnabled = () => process.env.NODE_ENV !== "test";
 
 
 
@@ -249,8 +257,17 @@ export const mostRequestedArtists = async (req: ExpressRequest, res: Response) =
 
 export const totalSongsRequested = async (req: ExpressRequest, res: Response) => {
     try {
-
-        const totalRequests = await Request.countDocuments({});
+        const now = Date.now();
+        let totalRequests: number;
+        if (cacheEnabled() && totalSongsRequestedCache !== null && now - totalSongsRequestedCacheTime < TOTAL_COUNTS_CACHE_DURATION) {
+            totalRequests = totalSongsRequestedCache;
+        } else {
+            totalRequests = await Request.estimatedDocumentCount();
+            if (cacheEnabled()) {
+                totalSongsRequestedCache = totalRequests;
+                totalSongsRequestedCacheTime = now;
+            }
+        }
 
         if(totalRequests === 0) {
             return res.status(200).json({
@@ -286,7 +303,17 @@ export const totalSongsRequested = async (req: ExpressRequest, res: Response) =>
 
 export const totalRoomsCreated = async (req: ExpressRequest, res: Response) => {
     try {
-        const totalRooms = await Room.countDocuments({});
+        const now = Date.now();
+        let totalRooms: number;
+        if (cacheEnabled() && totalRoomsCreatedCache !== null && now - totalRoomsCreatedCacheTime < TOTAL_COUNTS_CACHE_DURATION) {
+            totalRooms = totalRoomsCreatedCache;
+        } else {
+            totalRooms = await Room.estimatedDocumentCount();
+            if (cacheEnabled()) {
+                totalRoomsCreatedCache = totalRooms;
+                totalRoomsCreatedCacheTime = now;
+            }
+        }
 
         if(totalRooms === 0) {
             return res.status(200).json({

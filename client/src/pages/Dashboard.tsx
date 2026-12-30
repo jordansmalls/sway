@@ -15,8 +15,10 @@ import {
   ChartSpline,
   CheckCheck,
   CheckCircle2,
+  ChevronDown,
+  Clock,
+  Disc3,
   ListOrdered,
-  MoreVertical,
   Plus,
   Search,
   TrendingUp,
@@ -47,6 +49,7 @@ import {
 } from "@/components/rooms/moderator-dashboard"
 import { hasModeratorsFeature } from "@/lib/feature-flags"
 import {
+  formatAnalyticsPlaytime,
   useAnalyticsSummaryQuery,
   useGlobalTracksQuery,
   useRequestActivityQuery,
@@ -134,42 +137,109 @@ function StatCards({
   totals?: AnalyticsTotals
   isLoading: boolean
 }) {
+  const trackedPlayedCount = totals?.trackedPlayedCount ?? 0
+  const totalPlayedRequests = totals?.requestsPlayed ?? 0
+  const crateOverlap = totals?.crateOverlap
+
   return (
-    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-      {stats.map((stat) => {
-        const badge = isLoading ? null : stat.getBadge?.(totals) ?? null
-        return (
-          <div key={stat.label} className="flex flex-col gap-3 rounded-lg border bg-muted/30 p-3">
-            <div className="flex items-center justify-between text-sm font-medium text-muted-foreground">
-              <span>{stat.label}</span>
-              <stat.icon className="size-3.5" />
-            </div>
-            <div className="rounded-md border bg-card p-3">
-              <div className="flex items-center justify-between">
-                {isLoading ? (
-                  <Skeleton className="h-8 w-20" />
-                ) : (
-                  totals ? (
-                    <NumberTicker
-                      value={stat.getValue(totals)}
-                      decimalPlaces={stat.decimalPlaces}
-                      className="text-2xl font-semibold tracking-tight"
-                    />
-                  ) : <span className="text-2xl font-semibold tracking-tight">—</span>
-                )}
-                {badge ? (
-                  <span className="rounded border border-emerald-200 bg-emerald-100 px-1.5 py-0.5 text-xs font-medium tabular-nums text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-300">
-                    {badge}
-                  </span>
-                ) : null}
+    <div className="space-y-3">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        {stats.map((stat) => {
+          const badge = isLoading ? null : stat.getBadge?.(totals) ?? null
+          return (
+            <div key={stat.label} className="flex flex-col gap-3 rounded-lg border bg-muted/30 p-3">
+              <div className="flex items-center justify-between text-sm font-medium text-muted-foreground">
+                <span>{stat.label}</span>
+                <stat.icon className="size-3.5" />
               </div>
-              <p className="mt-2 text-xs text-muted-foreground">
-                {stat.getDescription(totals)}
-              </p>
+              <div className="rounded-md border bg-card p-3">
+                <div className="flex items-center justify-between">
+                  {isLoading ? (
+                    <Skeleton className="h-8 w-20" />
+                  ) : (
+                    totals ? (
+                      <NumberTicker
+                        value={stat.getValue(totals)}
+                        decimalPlaces={stat.decimalPlaces}
+                        className="text-2xl font-semibold tracking-tight"
+                      />
+                    ) : <span className="text-2xl font-semibold tracking-tight">—</span>
+                  )}
+                  {badge ? (
+                    <span className="rounded border border-emerald-200 bg-emerald-100 px-1.5 py-0.5 text-xs font-medium tabular-nums text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-300">
+                      {badge}
+                    </span>
+                  ) : null}
+                </div>
+                <p className="mt-2 text-xs text-muted-foreground">
+                  {stat.getDescription(totals)}
+                </p>
+              </div>
             </div>
+          )
+        })}
+      </div>
+
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <div className="flex items-center justify-between gap-3 rounded-lg border bg-card px-4 py-3">
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+              <Clock className="size-3.5 shrink-0" />
+              <span>Music Played</span>
+            </div>
+            <p className="mt-1 truncate text-xs text-muted-foreground">
+              {isLoading
+                ? "Calculating tracked playtime..."
+                : trackedPlayedCount > 0
+                  ? `${trackedPlayedCount.toLocaleString()} of ${totalPlayedRequests.toLocaleString()} played tracks tracked`
+                  : "Capture starts with new requests"}
+            </p>
           </div>
-        )
-      })}
+          {isLoading ? (
+            <Skeleton className="h-7 w-16 shrink-0" />
+          ) : (
+            <span className="shrink-0 text-xl font-semibold tracking-tight tabular-nums">
+              {totals ? formatAnalyticsPlaytime(totals) : "—"}
+            </span>
+          )}
+        </div>
+
+        <div className="flex items-center justify-between gap-3 rounded-lg border bg-card px-4 py-3">
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+              <Disc3 className="size-3.5 shrink-0" />
+              <span>From Your Crates</span>
+            </div>
+            <p className="mt-1 truncate text-xs text-muted-foreground">
+              {isLoading ? (
+                "Checking crate overlap..."
+              ) : crateOverlap?.hasLibrary ? (
+                crateOverlap.percentage !== null ? (
+                  `${crateOverlap.matchedPlayedCount.toLocaleString()} of ${crateOverlap.totalPlayedCount.toLocaleString()} played tracks matched`
+                ) : (
+                  "Play tracks to see crate overlap"
+                )
+              ) : (
+                <Link
+                  to="/library"
+                  className="font-medium text-foreground underline underline-offset-4 hover:text-primary"
+                >
+                  Import crates to track overlap
+                </Link>
+              )}
+            </p>
+          </div>
+          {isLoading ? (
+            <Skeleton className="h-7 w-16 shrink-0" />
+          ) : (
+            <span className="shrink-0 text-xl font-semibold tracking-tight tabular-nums">
+              {crateOverlap?.hasLibrary && crateOverlap.percentage !== null
+                ? `${Number(crateOverlap.percentage.toFixed(1))}%`
+                : "—"}
+            </span>
+          )}
+        </div>
+      </div>
     </div>
   )
 }
@@ -184,7 +254,7 @@ function TopSongCard({ song }: { song: AnalyticsSong }) {
       )}
     >
       {song.albumArtUrl ? (
-        <img className="size-12 shrink-0 rounded-lg object-cover" alt={`${song.title} album art`} src={song.albumArtUrl} />
+        <img className="size-12 shrink-0 rounded-lg object-cover" alt={`${song.title} album art`} src={song.albumArtUrl} loading="lazy" decoding="async" />
       ) : (
         <div className="grid size-12 shrink-0 place-items-center rounded-lg bg-muted text-sm font-semibold text-muted-foreground">
           {song.title.slice(0, 1).toUpperCase()}
@@ -415,6 +485,8 @@ function ActiveRoomCard() {
                         <img
                           src={request.track.albumArtUrl}
                           alt=""
+                          loading="lazy"
+                          decoding="async"
                           className="size-8 shrink-0 rounded object-cover"
                         />
                       ) : (
@@ -551,7 +623,7 @@ function MostRequestedSongsTable({
                 <td className="px-4 py-3 text-muted-foreground">{index + 1}</td>
                 <td className="py-2.5">
                   <div className="flex min-w-52 items-center gap-3">
-                    {song.albumArtUrl ? <img src={song.albumArtUrl} alt="" className="size-9 rounded-md object-cover" /> : <div className="flex size-9 items-center justify-center rounded-md bg-muted text-xs font-medium text-muted-foreground">{song.title.slice(0, 1).toUpperCase()}</div>}
+                    {song.albumArtUrl ? <img src={song.albumArtUrl} alt="" loading="lazy" decoding="async" className="size-9 rounded-md object-cover" /> : <div className="flex size-9 items-center justify-center rounded-md bg-muted text-xs font-medium text-muted-foreground">{song.title.slice(0, 1).toUpperCase()}</div>}
                     {song.spotifyLink ? <a href={song.spotifyLink} target="_blank" rel="noreferrer" className="truncate font-medium hover:underline">{song.title}</a> : <span className="truncate font-medium">{song.title}</span>}
                   </div>
                 </td>
@@ -619,39 +691,37 @@ function DashboardOverview() {
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <span className="text-sm font-medium">Request activity</span>
-                <span className="rounded border border-rose-200 bg-rose-50 px-1.5 py-0.5 text-xs text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300">
-                  {activeRangeLabel}
-                </span>
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="h-7 gap-1 rounded-md border-rose-200 bg-rose-50 px-2 text-xs text-rose-700 hover:bg-rose-100 hover:text-rose-800 aria-expanded:bg-rose-100 aria-expanded:text-rose-800 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300 dark:hover:bg-rose-950/70 dark:hover:text-rose-200 dark:aria-expanded:bg-rose-950/70 dark:aria-expanded:text-rose-200"
+                      aria-label={`Request activity range: ${activeRangeLabel}`}
+                    >
+                      {activeRangeLabel}
+                      <ChevronDown className="size-3.5" aria-hidden="true" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="start" className="w-40">
+                    <DropdownMenuRadioGroup
+                      value={activityRange}
+                      onValueChange={(value) =>
+                        setActivityRange(value as RequestActivityRange)
+                      }
+                    >
+                      {REQUEST_ACTIVITY_RANGES.map((option) => (
+                        <DropdownMenuRadioItem
+                          key={option.value}
+                          value={option.value}
+                        >
+                          {option.label}
+                        </DropdownMenuRadioItem>
+                      ))}
+                    </DropdownMenuRadioGroup>
+                  </DropdownMenuContent>
+                </DropdownMenu>
               </div>
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    className="size-7"
-                    aria-label="Select request activity range"
-                  >
-                    <MoreVertical className="size-4" />
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="w-40">
-                  <DropdownMenuRadioGroup
-                    value={activityRange}
-                    onValueChange={(value) =>
-                      setActivityRange(value as RequestActivityRange)
-                    }
-                  >
-                    {REQUEST_ACTIVITY_RANGES.map((option) => (
-                      <DropdownMenuRadioItem
-                        key={option.value}
-                        value={option.value}
-                      >
-                        {option.label}
-                      </DropdownMenuRadioItem>
-                    ))}
-                  </DropdownMenuRadioGroup>
-                </DropdownMenuContent>
-              </DropdownMenu>
             </div>
             {requestActivityQuery.isLoading ? (
               <Skeleton className="h-[230px] w-full" />

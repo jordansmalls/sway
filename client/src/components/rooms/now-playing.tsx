@@ -31,7 +31,7 @@ const NowPlaying: React.FC<NowPlayingProps> = ({ roomId }) => {
     <section className="relative w-full overflow-hidden rounded-2xl border bg-card p-3 shadow-sm sm:p-4" aria-label="Now playing">
       <div className="absolute inset-0 bg-gradient-to-r from-primary/10 to-transparent" />
       <div className="relative flex items-center gap-3 sm:gap-4">
-        <img src={nowPlayingRequest.track.albumArtUrl} alt="" className="size-20 shrink-0 rounded-xl object-cover shadow-md ring-1 ring-white/10 sm:size-24" />
+        <img src={nowPlayingRequest.track.albumArtUrl} alt="" decoding="async" className="size-20 shrink-0 rounded-xl object-cover shadow-md ring-1 ring-white/10 sm:size-24" />
         <div className="min-w-0 flex-1">
           <div className="mb-1.5 flex items-center gap-1.5 text-[0.65rem] font-bold uppercase tracking-normal text-primary">
             <AudioLines className="size-3.5" /> Now playing

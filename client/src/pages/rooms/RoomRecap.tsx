@@ -10,10 +10,11 @@ import {
   X,
 } from "lucide-react"
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom"
+import { toast } from "@/lib/toast"
 
 import { getApiErrorMessage } from "@/api/client"
 import { useRoomRecapQuery } from "@/api/rooms"
-import { useCurrentUserQuery } from "@/api/users"
+import { useCurrentUser } from "@/api/users"
 import { useDemoSession } from "@/components/demo/demo-context"
 import { RecapSlideView } from "@/components/recap/RecapSlides"
 import {
@@ -25,6 +26,11 @@ import {
 import "@/components/recap/recap.css"
 import { SwayLogo } from "@/components/sway-logo"
 import { roomExperiencePath } from "@/lib/demo-session"
+import { hasRecapShareCardFeature } from "@/lib/feature-flags"
+import {
+  renderRecapShareCardPng,
+  shareOrDownloadRecapCard,
+} from "@/lib/recap-card-canvas"
 
 const SLIDE_DURATION_MS = 6000
 const TEASER_SLIDE_DURATION_MS = 3600
@@ -60,10 +66,10 @@ export default function RoomRecap() {
   const resolvedRoomCode = (routeRoomCode ?? "").toUpperCase()
 
   const recapQuery = useRoomRecapQuery(resolvedRoomCode)
-  const currentUserQuery = useCurrentUserQuery()
+  const currentUser = useCurrentUser()
 
   const recap = recapQuery.data?.recap
-  const currentUser = currentUserQuery.data?.user
+  const showShareCard = hasRecapShareCardFeature(currentUser)
 
   // In demo mode, /users/me returns the synthetic demo DJ for both guest and DJ tokens,
   // so only trust explicit locationState.isDj in demo mode.
@@ -85,11 +91,13 @@ export default function RoomRecap() {
   const [progress, setProgress] = useState(0)
   const [isPausedByUser, setIsPausedByUser] = useState(false)
   const [isHeld, setIsHeld] = useState(false)
+  const [isExportingCard, setIsExportingCard] = useState(false)
 
   const elapsedRef = useRef(0)
   const lastTickRef = useRef<number | null>(null)
   const gestureRef = useRef<PointerGesture | null>(null)
   const holdTimerRef = useRef<number | null>(null)
+  const exportingCardRef = useRef(false)
 
   const activeIndex =
     slides.length > 0 ? Math.min(currentIndex, slides.length - 1) : 0
@@ -166,6 +174,49 @@ export default function RoomRecap() {
     setIsHeld(false)
     jumpToSlide(0)
   }, [jumpToSlide])
+
+  const handleSaveShareCard = useCallback(async () => {
+    if (!recap || exportingCardRef.current) return
+    exportingCardRef.current = true
+    setIsExportingCard(true)
+
+    try {
+      const blob = await renderRecapShareCardPng(recap, theme)
+      const safeCode =
+        (recap.roomCode || "room")
+          .toLowerCase()
+          .replace(/[^a-z0-9_-]/g, "") || "room"
+      const outcome = await shareOrDownloadRecapCard(
+        blob,
+        `sway-recap-${safeCode}.png`,
+        {
+          title: `${recap.roomName} — Sway Recap`,
+          text: `Check out the recap from ${recap.roomName} on Sway.`,
+        }
+      )
+
+      if (outcome === "shared") {
+        toast.success("You Shared Your Room!", {
+          description:
+            "We're glad you enjoyed your room and thanks for sharing Sway.",
+        })
+      } else if (outcome === "downloaded") {
+        toast.success("Recap Saved.", {
+          description: `You have successfully downloaded your recap card for ${recap.roomName}.`,
+        })
+      }
+    } catch (err) {
+      toast.error("Oops! Couldn't save recap card.", {
+        description:
+          err instanceof Error
+            ? err.message
+            : "Something went wrong while generating your recap card, please try again.",
+      })
+    } finally {
+      exportingCardRef.current = false
+      setIsExportingCard(false)
+    }
+  }, [recap, theme])
 
   const handleClose = useCallback(() => {
     if (!resolvedRoomCode) {
@@ -632,6 +683,9 @@ export default function RoomRecap() {
             tracklistPath={tracklistPath}
             dashboardPath={dashboardPath}
             onReplay={handleReplay}
+            showShareCard={showShareCard}
+            onSaveShareCard={handleSaveShareCard}
+            isExportingCard={isExportingCard}
           />
         </div>
       </section>

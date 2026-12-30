@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Check, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Circle, Clock3, MoreHorizontal, Search, SquarePen, Trash2 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
-import { toast } from 'sonner';
+import { toast } from '@/lib/toast';
 
 import { getApiErrorMessage } from '@/api/client';
 import { exportRequestsJson } from '@/api/exports';
@@ -75,9 +75,11 @@ const InactiveRoomsTable = () => {
       anchor.click();
       anchor.remove();
       window.URL.revokeObjectURL(url);
-      toast.success('Requests exported', { description: `${roomName}'s requests are ready.` });
+      toast.success('Requests Exported!', {
+        description: `${roomName}'s requests are ready.`,
+      });
     } catch (error) {
-      toast.error('Unable to export requests', {
+      toast.error("Oops. Couldn't export requests.", {
         description: getApiErrorMessage(error, 'Please try again.'),
       });
     } finally {

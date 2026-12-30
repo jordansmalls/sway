@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { lazy, Suspense, useState } from "react"
 import {
   ChevronLeft,
   ChevronRight,
@@ -18,7 +18,7 @@ import {
   Trash2,
   Upload,
 } from "lucide-react"
-import { toast } from "sonner"
+import { toast } from "@/lib/toast"
 
 import { getApiErrorMessage } from "@/api/client"
 import {
@@ -33,7 +33,6 @@ import {
   type LibraryCrateSummary,
   type LibraryImportSource,
 } from "@/api/library"
-import { LibraryImportDialog } from "@/components/library/library-import-dialog"
 import { LibraryTrendsSection } from "@/components/library/library-trends-section"
 import type { DjPlatform } from "@/lib/dj-library-parser"
 import {
@@ -75,6 +74,12 @@ import {
 } from "@/components/ui/table"
 import { useDebouncedValue } from "@/hooks/use-debounced-value"
 import { cn } from "@/lib/utils"
+
+const LibraryImportDialog = lazy(() =>
+  import("@/components/library/library-import-dialog").then((m) => ({
+    default: m.LibraryImportDialog,
+  }))
+)
 
 const CRATE_SOURCE_LABELS: Record<CrateSource, string> = {
   serato_crate: "Serato Crate",
@@ -310,6 +315,7 @@ function CrateCard({
 
 export default function Library() {
   const [importDialogOpen, setImportDialogOpen] = useState(false)
+  const [hasOpenedImport, setHasOpenedImport] = useState(false)
   const [importPlatform, setImportPlatform] = useState<DjPlatform>("serato")
   const [clearDialogOpen, setClearDialogOpen] = useState(false)
   const [crateSearch, setCrateSearch] = useState("")
@@ -323,6 +329,7 @@ export default function Library() {
 
   const openImportDialog = (platform?: DjPlatform) => {
     if (platform) setImportPlatform(platform)
+    setHasOpenedImport(true)
     setImportDialogOpen(true)
   }
 
@@ -382,7 +389,7 @@ export default function Library() {
     const target = deleteTarget
     try {
       await deleteCrateMutation.mutateAsync(target._id)
-      toast.success("Crate deleted", {
+      toast.success("Crate Deleted.", {
         description: `${target.name} was removed from your library.`,
       })
       if (selectedCrateId === target._id) {
@@ -390,10 +397,10 @@ export default function Library() {
       }
       setDeleteTarget(null)
     } catch (error) {
-      toast.error("Could not delete crate", {
+      toast.error("Oops. Something went wrong.", {
         description: getApiErrorMessage(
           error,
-          "Something went wrong while deleting this crate."
+          "We're having trouble deleting this crate, please try again soon."
         ),
       })
     }
@@ -402,14 +409,14 @@ export default function Library() {
   const handleClearLibrary = async () => {
     try {
       await clearLibraryMutation.mutateAsync()
-      toast.success("Library cleared", {
+      toast.success("Library Cleared.", {
         description:
           "All imported crates, track metadata, and crate connections were removed.",
       })
       setSelectedCrateId(null)
       setClearDialogOpen(false)
     } catch (error) {
-      toast.error("Could not clear library", {
+      toast.error("Oops. Couldn't clear library.", {
         description: getApiErrorMessage(
           error,
           "Something went wrong while clearing your library."
@@ -994,11 +1001,18 @@ export default function Library() {
         </AlertDialogContent>
       </AlertDialog>
 
-      <LibraryImportDialog
-        open={importDialogOpen}
-        onOpenChange={setImportDialogOpen}
-        initialPlatform={importPlatform}
-      />
+      {(hasOpenedImport || importDialogOpen) && (
+        <Suspense fallback={null}>
+          <LibraryImportDialog
+            open={importDialogOpen}
+            onOpenChange={(open) => {
+              if (open) setHasOpenedImport(true)
+              setImportDialogOpen(open)
+            }}
+            initialPlatform={importPlatform}
+          />
+        </Suspense>
+      )}
     </>
   )
 }

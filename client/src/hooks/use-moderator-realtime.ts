@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useEffectEvent, useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
-import { toast } from "sonner"
+import { toast } from "@/lib/toast"
 
 import { appendModeratorMessageToCache, moderatorKeys } from "@/api/moderators"
 import { patchRequestBoothMetaInCache } from "@/api/requests"
@@ -38,7 +38,7 @@ export function useModeratorUserNotifications(enabled: boolean) {
     const unsubscribes = [
       onModeratorInviteReceived((payload) => {
         queryClient.invalidateQueries({ queryKey: moderatorKeys.myRooms() })
-        toast.info("Room moderator invite", {
+        toast.info("Ready to Moderate?", {
           description: `${payload.hostUsername ? `@${payload.hostUsername}` : "A DJ"} invited you to moderate ${payload.roomName}.`,
         })
       }),

@@ -1,7 +1,7 @@
 import { useState } from "react"
 import { Link } from "react-router-dom"
 import { ArrowLeft, KeyRound, ShieldCheck } from "lucide-react"
-import { toast } from "sonner"
+import { toast } from "@/lib/toast"
 
 import { getApiErrorMessage } from "@/api/client"
 import { useCurrentUser, useToggleFeatureFlagMutation } from "@/api/users"
@@ -9,11 +9,15 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { hasModeratorsFeature } from "@/lib/feature-flags"
+import {
+  hasModeratorsFeature,
+  hasRecapShareCardFeature,
+} from "@/lib/feature-flags"
 
 export default function Flag() {
   const user = useCurrentUser()
   const enabled = hasModeratorsFeature(user)
+  const recapShareCardEnabled = hasRecapShareCardFeature(user)
   const [code, setCode] = useState("")
   const [error, setError] = useState("")
   const toggleMutation = useToggleFeatureFlagMutation()
@@ -26,13 +30,18 @@ export default function Flag() {
     try {
       const result = await toggleMutation.mutateAsync(code.trim())
       setCode("")
-      toast.success(result.enabled ? "Feature flag enabled" : "Feature flag disabled", {
-        description: result.message,
-      })
+      toast.success(
+        result.enabled ? "Feature Flag Enabled." : "Feature Flag Disabled.",
+        {
+          description: result.message,
+        }
+      )
     } catch (err) {
       const message = getApiErrorMessage(err, "Unable to toggle feature flag.")
       setError(message)
-      toast.error("Couldn't update flag", { description: message })
+      toast.error("Oops. Couldn't update flag.", {
+        description: message,
+      })
     }
   }
 
@@ -54,7 +63,19 @@ export default function Flag() {
             </p>
           </div>
           <Badge variant={enabled ? "default" : "secondary"} className="shrink-0">
-            {enabled ? "Enabled" : "Off"}
+            {enabled ? "Mods On" : "Mods Off"}
+          </Badge>
+        </div>
+
+        <div className="flex flex-wrap gap-1.5">
+          <Badge variant={enabled ? "default" : "outline"} className="text-[11px]">
+            Moderators: {enabled ? "On" : "Off"}
+          </Badge>
+          <Badge
+            variant={recapShareCardEnabled ? "default" : "outline"}
+            className="text-[11px]"
+          >
+            Recap Card: {recapShareCardEnabled ? "On" : "Off"}
           </Badge>
         </div>
 

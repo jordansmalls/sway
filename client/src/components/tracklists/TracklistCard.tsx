@@ -43,7 +43,7 @@ export function TracklistCard({ tracklist, isMine = false, onOpen, onEdit, onDel
       className="group cursor-pointer gap-0 bg-card py-0 transition hover:-translate-y-0.5 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
     >
       <div className="relative aspect-[2.3/1] overflow-hidden bg-gradient-to-br from-violet-500/20 via-indigo-500/10 to-amber-400/15">
-        {coverArtUrl ? <img src={coverArtUrl} alt="" className="h-full w-full object-cover transition duration-300 group-hover:scale-[1.03]" /> : (
+        {coverArtUrl ? <img src={coverArtUrl} alt="" loading="lazy" decoding="async" className="h-full w-full object-cover transition duration-300 group-hover:scale-[1.03]" /> : (
           <div className="flex h-full items-center justify-center"><Music2 className="size-10 text-primary/50" /></div>
         )}
         <Badge variant="secondary" className="absolute left-3 top-3 bg-background/90 backdrop-blur">

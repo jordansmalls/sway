@@ -1,7 +1,7 @@
 import { useState } from "react"
 import { useNavigate } from "react-router-dom"
 import { LogOut, ShieldCheck, UserPlus, Users, X } from "lucide-react"
-import { toast } from "sonner"
+import { toast } from "@/lib/toast"
 
 import { getApiErrorMessage } from "@/api/client"
 import {
@@ -56,9 +56,11 @@ export function ModeratorsDialog({
     try {
       const result = await inviteMutation.mutateAsync(cleaned)
       setUsername("")
-      toast.success("Invite sent", { description: result.message })
+      toast.success("Invite Sent!", {
+        description: result.message,
+      })
     } catch (error) {
-      toast.error("Couldn't send invite", {
+      toast.error("Oops. Couldn't send invite.", {
         description: getApiErrorMessage(error, "Check the username and try again."),
       })
     }
@@ -68,7 +70,7 @@ export function ModeratorsDialog({
     try {
       const result = await removeMutation.mutateAsync(moderatorUserId)
       const selfLeaving = moderatorUserId === currentUserId && !isOwner
-      toast.success(selfLeaving ? "Left room" : "Access updated", {
+      toast.success(selfLeaving ? "You Left the Room." : "Access Updated.", {
         description: result.message || `Updated access for @${label}.`,
       })
       if (selfLeaving) {
@@ -76,7 +78,7 @@ export function ModeratorsDialog({
         navigate("/dashboard", { replace: true })
       }
     } catch (error) {
-      toast.error("Couldn't update moderator access", {
+      toast.error("Oops. Couldn't update moderator access.", {
         description: getApiErrorMessage(error, "Please try again."),
       })
     }

@@ -8,7 +8,7 @@ export default defineConfig({
   plugins: [react(), tailwindcss()],
   resolve: {
     alias: {
-      "@": path.resolve(__dirname, "./src"),
+      "@": path.resolve(import.meta.dirname, "./src"),
     },
   },
   server: {
@@ -27,5 +27,33 @@ export default defineConfig({
   },
   build: {
     sourcemap: false,
-  }
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            {
+              name: "vendor-react",
+              test: /[\\/]node_modules[\\/](react|react-dom|react-router|react-router-dom|scheduler)[\\/]/,
+              priority: 40,
+            },
+            {
+              name: "vendor-query",
+              test: /[\\/]node_modules[\\/]@tanstack[\\/]/,
+              priority: 30,
+            },
+            {
+              name: "vendor-radix",
+              test: /[\\/]node_modules[\\/](radix-ui|@radix-ui)[\\/]/,
+              priority: 20,
+            },
+            {
+              name: "vendor-charts",
+              test: /[\\/]node_modules[\\/](recharts|recharts-scale|victory-vendor|d3-[^\\/]+)[\\/]/,
+              priority: 10,
+            },
+          ],
+        },
+      },
+    },
+  },
 });

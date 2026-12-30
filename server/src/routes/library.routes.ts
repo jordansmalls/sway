@@ -9,6 +9,7 @@ import {
     importLibrary,
     listCrates,
     matchTracks,
+    searchLibraryTracks,
 } from "../controllers/library.controller";
 
 const router = express.Router();
@@ -18,6 +19,7 @@ router.use(express.json({ limit: "15mb" }));
 
 router.post("/import", importLibrary);
 router.get("/trends", getLibraryTrends);
+router.get("/tracks", searchLibraryTracks);
 router.get("/crates", listCrates);
 router.get("/crates/:crateId", getCrateDetail);
 router.post("/match", matchTracks);

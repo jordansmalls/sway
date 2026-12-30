@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
-import { useRoomDetailsQuery } from '../../api';
+import { useGoLiveRoomMutation, useRoomDetailsQuery, useUpdateRoomMutation } from '../../api';
+import { getApiErrorMessage } from '@/api/client';
 import { consumeLocalRequestSubmission } from '@/api/requests';
 import { useCurrentUserQuery } from '../../api/users';
 import { useParams, Navigate, useNavigate } from 'react-router-dom';
@@ -13,9 +14,10 @@ import { BoothTeamBar } from '../../components/rooms/booth-team-bar';
 import { ModeratorChat } from '../../components/rooms/moderator-chat';
 import { useRoomRealtime } from '@/hooks/use-room-realtime';
 import { useRoomModeratorRealtime } from '@/hooks/use-moderator-realtime';
-import { toast } from 'sonner';
+import { toast } from '@/lib/toast';
 import { Button } from '../../components/ui/button';
-import { Folder, MonitorUp, ShieldCheck, SquareArrowOutUpRight } from 'lucide-react';
+import { Folder, MonitorUp, Pause, Play, Radio, ShieldCheck, SquareArrowOutUpRight } from 'lucide-react';
+import { countDoNotPlayItems } from '@/lib/room-guardrails';
 
 
 
@@ -53,6 +55,8 @@ const RoomAdmin = () => {
   const redirectedToEndedRef = useRef(false);
   const [chatOpen, setChatOpen] = useState(false);
   const [unreadChatCount, setUnreadChatCount] = useState(0);
+  const goLiveMutation = useGoLiveRoomMutation();
+  const updateRoomMutation = useUpdateRoomMutation();
 
   const modsEnabled = !demo && hasModeratorsFeature(user);
   const roomCreatorId =
@@ -89,10 +93,14 @@ const RoomAdmin = () => {
     role: 'dj',
     onRequestCreated: (request) => {
       if (consumeLocalRequestSubmission(room?._id ?? '', request)) return;
-      toast.success('You Have a New Request!', { description: `${request.track.title} by ${request.track.artist}` });
+      toast.success('New Song Request!', {
+        description: `${request.track.title} by ${request.track.artist} was just requested.`,
+      });
     },
     onRoomEnded: () => {
-      toast.info("Party's over.", { description: 'This room is now over — check out the room recap or tracklist.' });
+      toast.info("Party's Over.", {
+        description: 'This room has ended. Check out the room recap or tracklist.',
+      });
       navigateToEnded();
     },
   });
@@ -106,7 +114,7 @@ const RoomAdmin = () => {
     },
     onRevoked: () => {
       if (isModerator) {
-        toast.info('Moderator access ended', {
+        toast.info('Moderator Access Ended.', {
           description: 'The host removed your moderator access for this room.',
         });
         navigate('/dashboard', { replace: true });
@@ -126,6 +134,47 @@ const RoomAdmin = () => {
     window.open(`/room/${roomCode}/display`, '_blank', 'noopener,noreferrer');
   }
 
+  const handleGoLive = () => {
+    if (!room || goLiveMutation.isPending) return;
+    goLiveMutation.mutate(room._id, {
+      onSuccess: () => {
+        toast.success("You're live!", {
+          description: 'Pre-event mode ended. Guests can now see the live room.',
+        });
+      },
+      onError: (error) => {
+        toast.error("Couldn't go live", {
+          description: getApiErrorMessage(error, 'Please try again in a moment.'),
+        });
+      },
+    });
+  };
+
+  const handleToggleAcceptingRequests = () => {
+    if (!room || updateRoomMutation.isPending) return;
+    const nextAccepting = room.acceptingRequests === false;
+    updateRoomMutation.mutate(
+      {
+        roomId: room._id,
+        acceptingRequests: nextAccepting,
+      },
+      {
+        onSuccess: () => {
+          toast.success(nextAccepting ? 'Requests resumed' : 'Requests paused', {
+            description: nextAccepting
+              ? 'Guests can submit new song requests again.'
+              : 'New requests are paused while queue voting remains open.',
+          });
+        },
+        onError: (error) => {
+          toast.error("Couldn't update request intake", {
+            description: getApiErrorMessage(error, 'Please try again in a moment.'),
+          });
+        },
+      }
+    );
+  };
+
   if (roomLoading || userLoading)
     return <AppLoading label="Opening your room" className="min-h-[70vh]" />;
   if (roomError || userError)
@@ -138,6 +187,11 @@ const RoomAdmin = () => {
   if (!hasBoothAccess) {
     return <Navigate to="/not-room-owner" replace />;
   }
+
+  const isPreEvent = room.preEventMode === true;
+  const isPaused = room.acceptingRequests === false;
+  const isCrateOnly = room.crateOnlyMode === true;
+  const doNotPlayCount = countDoNotPlayItems(room.doNotPlay);
 
   return (
     <>
@@ -155,8 +209,29 @@ const RoomAdmin = () => {
                 peakConcurrentGuests={room.peakConcurrentGuests}
                 className="shrink-0"
               />
+              {isPreEvent && (
+                <Badge variant="secondary" className="shrink-0">Pre-Event</Badge>
+              )}
+              {isPaused && (
+                <Badge
+                  variant="outline"
+                  className="shrink-0 border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300"
+                >
+                  Paused
+                </Badge>
+              )}
+              {isCrateOnly && (
+                <Badge variant="secondary" className="hidden shrink-0 sm:inline-flex">
+                  Crate-Only
+                </Badge>
+              )}
+              {doNotPlayCount > 0 && (
+                <Badge variant="secondary" className="hidden shrink-0 sm:inline-flex tabular-nums">
+                  DNP: {doNotPlayCount}
+                </Badge>
+              )}
               {room.allowExplicit === false && (
-                <Badge variant="secondary">Clean only</Badge>
+                <Badge variant="secondary" className="hidden shrink-0 md:inline-flex">Clean only</Badge>
               )}
               {isModerator && (
                 <Badge variant="secondary" className="hidden shrink-0 gap-1 sm:inline-flex">
@@ -170,6 +245,30 @@ const RoomAdmin = () => {
 
         <section className="mx-auto flex w-full min-w-0 max-w-7xl flex-1 flex-col gap-4 overflow-y-auto px-4 py-2 sm:px-6">
           <div className="flex w-full flex-wrap items-center gap-2">
+            {isOwner && !demo && room.active && isPreEvent && (
+              <Button
+                variant="default"
+                size="sm"
+                onClick={handleGoLive}
+                disabled={goLiveMutation.isPending}
+                className="shrink-0 text-xs"
+              >
+                <Radio />
+                <span>{goLiveMutation.isPending ? 'Going Live…' : 'Go Live'}</span>
+              </Button>
+            )}
+            {isOwner && !demo && room.active && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={handleToggleAcceptingRequests}
+                disabled={updateRoomMutation.isPending}
+                className="shrink-0 text-xs"
+              >
+                {isPaused ? <Play /> : <Pause />}
+                <span>{isPaused ? 'Resume Requests' : 'Pause Requests'}</span>
+              </Button>
+            )}
             {isOwner && <EditRoomDialog variant="outline" roomData={room} />}
             <Button
               variant="outline"

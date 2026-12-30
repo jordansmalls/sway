@@ -43,6 +43,10 @@ const trackSchema = new Schema(
             type: Number,
             required: false,
         },
+        previewUrl: {
+            type: String,
+            default: null,
+        },
     },
     { _id: false },
 );
@@ -81,6 +85,20 @@ const requestSchema = new Schema(
             type: Date,
             default: null,
         },
+        rejectedReason: {
+            type: String,
+            default: null,
+            maxLength: 200,
+        },
+        rejectedAt: {
+            type: Date,
+            default: null,
+        },
+        dedication: {
+            type: String,
+            default: null,
+            maxLength: 140,
+        },
         // Internal link to the playing row demoted when this row started playing.
         // Hidden from default queries and JSON serialization; undo selects it explicitly.
         demotedRequestId: {
@@ -117,6 +135,7 @@ const requestSchema = new Schema(
 );
 
 const hideInternalFields = (_doc: unknown, ret: Record<string, unknown>) => {
+    delete ret.guestId;
     delete ret.demotedRequestId;
     delete ret.boothNote;
     delete ret.boothNoteBy;
@@ -133,12 +152,15 @@ requestSchema.index({ roomId: 1 }, {
     partialFilterExpression: { status: "playing" },
 });
 requestSchema.index({ status: 1 });
-requestSchema.index({ roomId: 1, status: 1 });
 requestSchema.index({ roomId: 1, "track.spotifyTrackId": 1 }, {
     name: "unique_active_track_per_room",
     unique: true,
     partialFilterExpression: { status: { $in: ["pending", "playing"] } },
 });
+requestSchema.index({ roomId: 1, votes: -1, createdAt: 1, _id: 1 });
+requestSchema.index({ roomId: 1, status: 1, guestId: 1 });
+requestSchema.index({ roomId: 1, status: 1, playedAt: 1 });
+requestSchema.index({ roomId: 1, createdAt: -1 });
 
 requestSchema.pre("save", function () {
     if (this.status === "played" && this.playedAt === null) {

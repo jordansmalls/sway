@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react"
 import { MessageSquare, Send } from "lucide-react"
-import { toast } from "sonner"
+import { toast } from "@/lib/toast"
 
 import { getApiErrorMessage } from "@/api/client"
 import {
@@ -60,7 +60,7 @@ export function ModeratorChat({
       await sendMutation.mutateAsync(body)
       setDraft("")
     } catch (error) {
-      toast.error("Couldn't send message", {
+      toast.error("Oops. Couldn't send message.", {
         description: getApiErrorMessage(error, "Please try again."),
       })
     }

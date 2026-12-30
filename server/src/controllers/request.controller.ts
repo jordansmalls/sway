@@ -1,12 +1,31 @@
 import type { NextFunction, Request as ExpressRequest, Response } from "express";
 import mongoose, { type Types } from "mongoose";
 import Vote from "../models/vote.model.js";
-import { castVote, checkQueueCapacity, withQueueAdmission } from "../services/guest-votes.js";
-import { ownedRequestFilter, transitionRequestStatus, undoRequestPlaying as undoPlaying } from "../services/request-transitions.js";
+import {
+    castVote,
+    checkQueueCapacity,
+    DEFAULT_MAX_PENDING_PER_GUEST,
+    MAX_ROOM_PENDING,
+    removeVote,
+    withQueueAdmission,
+} from "../services/guest-votes.js";
+import {
+    assertRoomModerationAccess,
+    ownedRequestFilter,
+    rejectRequest,
+    restoreRequest,
+    transitionRequestStatus,
+    undoRequestPlaying as undoPlaying,
+} from "../services/request-transitions.js";
 import Room from "../models/room.model.js";
 import Request from "../models/request.model.js";
 import { resolveRequestTrack } from "../services/request-track.js";
 import { isAcceptedModeratorOrOwner } from "../services/room-access.js";
+import {
+    isTrackBlockedByDoNotPlay,
+    isTrackInDjLibrary,
+    type DoNotPlayList,
+} from "../services/room-guardrails.js";
 import { emitRequestBoothMeta } from "../services/moderator-socket.js";
 import { hasModeratorsFlag } from "../middlewares/feature-flag.middleware.js";
 import { logger, trackEvent } from "../config/logger.js";
@@ -45,7 +64,17 @@ export const emitRoomEnded = (roomId: RoomId) => {
 
 export const emitRoomUpdated = (
     roomId: RoomId,
-    updatedData: { roomName: string; roomDescription: string; allowExplicit: boolean },
+    updatedData: {
+        roomName: string;
+        roomDescription: string;
+        allowExplicit: boolean;
+        acceptingRequests?: boolean;
+        maxPendingPerGuest?: number;
+        preEventMode?: boolean;
+        scheduledAt?: Date | string | null;
+        crateOnlyMode?: boolean;
+        doNotPlay?: DoNotPlayList;
+    },
 ) => {
     // normalize payload: include roomId as `roomId` so client can check easily
     const payload = {
@@ -53,8 +82,18 @@ export const emitRoomUpdated = (
         roomName: updatedData.roomName,
         roomDescription: updatedData.roomDescription,
         allowExplicit: updatedData.allowExplicit,
+        ...(updatedData.acceptingRequests !== undefined ? { acceptingRequests: updatedData.acceptingRequests } : {}),
+        ...(updatedData.maxPendingPerGuest !== undefined ? { maxPendingPerGuest: updatedData.maxPendingPerGuest } : {}),
+        ...(updatedData.preEventMode !== undefined ? { preEventMode: updatedData.preEventMode } : {}),
+        ...(updatedData.scheduledAt !== undefined ? { scheduledAt: updatedData.scheduledAt } : {}),
+        ...(updatedData.crateOnlyMode !== undefined ? { crateOnlyMode: updatedData.crateOnlyMode } : {}),
+        ...(updatedData.doNotPlay !== undefined ? { doNotPlay: updatedData.doNotPlay } : {}),
     };
     emitToRoom(roomId, "room:updated", payload);
+};
+
+export const emitRequestDeleted = (roomId: RoomId, requestId: string) => {
+    emitToRoom(roomId, "request:deleted", { roomId: String(roomId), requestId });
 };
 
 /**
@@ -63,15 +102,55 @@ export const emitRoomUpdated = (
  * @access  PUBLIC
  */
 export const createRequest = async (req: ExpressRequest, res: Response, next: NextFunction) => {
-    const { track, roomId, requestedBy } = req.body;
+    const { track, roomId, requestedBy, dedication } = req.body ?? {};
 
     // Validate required fields
-    if (!track || !roomId) {
+    if (!track || typeof roomId !== "string" || !roomId) {
         return res.status(400).json({
             success: false,
             error: "Invalid Credentials: missing fields",
             message: "Please provide all required fields.",
         });
+    }
+
+    let normalizedRequestedBy: string | null = null;
+    if (requestedBy !== undefined && requestedBy !== null) {
+        if (typeof requestedBy !== "string") {
+            return res.status(400).json({
+                success: false,
+                error: "Invalid requester name",
+                message: "Name must be 50 characters or fewer.",
+            });
+        }
+        const trimmed = requestedBy.trim();
+        if (trimmed.length > 50) {
+            return res.status(400).json({
+                success: false,
+                error: "Invalid requester name",
+                message: "Name must be 50 characters or fewer.",
+            });
+        }
+        normalizedRequestedBy = trimmed.length > 0 ? trimmed : null;
+    }
+
+    let normalizedDedication: string | null = null;
+    if (dedication !== undefined && dedication !== null) {
+        if (typeof dedication !== "string") {
+            return res.status(400).json({
+                success: false,
+                error: "Invalid dedication",
+                message: "Dedication must be 140 characters or fewer.",
+            });
+        }
+        const trimmed = dedication.trim();
+        if (trimmed.length > 140) {
+            return res.status(400).json({
+                success: false,
+                error: "Invalid dedication",
+                message: "Dedication must be 140 characters or fewer.",
+            });
+        }
+        normalizedDedication = trimmed.length > 0 ? trimmed : null;
     }
 
     const { id: spotifyTrackId } = track;
@@ -86,7 +165,9 @@ export const createRequest = async (req: ExpressRequest, res: Response, next: Ne
     }
 
     // Check if room exists without loading the base64 QR payload.
-    const room = await Room.findById(roomId).select("active allowExplicit").lean();
+    const room = await Room.findById(roomId)
+        .select("roomCreator active allowExplicit acceptingRequests maxPendingPerGuest crateOnlyMode doNotPlay")
+        .lean();
     if (!room) {
         return res.status(404).json({
             success: false,
@@ -97,8 +178,37 @@ export const createRequest = async (req: ExpressRequest, res: Response, next: Ne
 
     const roomEndedResponse = () => res.status(409).json({
         success: false,
+        code: "ROOM_ENDED",
         error: "Conflict - room has ended",
         message: "This room has ended and is no longer accepting requests.",
+    });
+
+    const requestsPausedResponse = () => res.status(409).json({
+        success: false,
+        code: "REQUESTS_PAUSED",
+        error: "Requests are paused",
+        message: "The DJ has paused new song requests.",
+    });
+
+    const trackRejectedResponse = () => res.status(409).json({
+        success: false,
+        code: "TRACK_REJECTED",
+        error: "Track was rejected",
+        message: "This song was declined by the DJ for this room.",
+    });
+
+    const trackBlockedResponse = () => res.status(409).json({
+        success: false,
+        code: "TRACK_BLOCKED",
+        error: "Not available for this event",
+        message: "Not available for this event.",
+    });
+
+    const crateOnlyBlockedResponse = () => res.status(409).json({
+        success: false,
+        code: "CRATE_ONLY_BLOCKED",
+        error: "Crate-only mode",
+        message: "Only tracks from the DJ's library can be requested in this room.",
     });
 
     // Ended rooms are history; neither new requests nor duplicate upvotes may change them.
@@ -109,7 +219,7 @@ export const createRequest = async (req: ExpressRequest, res: Response, next: Ne
     try {
         const canonicalRoomId = String(room._id);
         const guestId = req.cookies.sway_guest;
-        const capacity = { roomOwner: Boolean(res.locals.roomOwner) };
+        const isRoomStaff = Boolean(res.locals.roomOwner);
         const filter = { roomId: room._id, "track.spotifyTrackId": spotifyTrackId, status: { $in: ["pending", "playing"] as const } };
         let metadata: Awaited<ReturnType<typeof resolveRequestTrack>> | undefined;
         // When the room blocks explicit songs, only a track Spotify confirmed clean gets in (D4).
@@ -118,12 +228,28 @@ export const createRequest = async (req: ExpressRequest, res: Response, next: Ne
         const rejectExplicit = (explicit: boolean | undefined) => {
             if (!blocksExplicit || explicit === false) return undefined;
             return explicit
-                ? res.status(422).json({ success: false, error: "Unprocessable Entity: explicit track", message: "This room isn't accepting explicit songs." })
+                ? res.status(422).json({ success: false, code: "EXPLICIT_BLOCKED", error: "Unprocessable Entity: explicit track", message: "This room isn't accepting explicit songs." })
                 : res.status(503).json({ success: false, error: "Service Unavailable", message: "We couldn't check this song right now, please try again shortly." });
         };
         const existing = await Request.findOne(filter).select("track");
         if (!existing) {
-            await checkQueueCapacity(canonicalRoomId, guestId, capacity);
+            if (!isRoomStaff && room.acceptingRequests === false) {
+                return requestsPausedResponse();
+            }
+            if (!isRoomStaff) {
+                const previouslyRejected = await Request.exists({
+                    roomId: room._id,
+                    "track.spotifyTrackId": spotifyTrackId,
+                    status: "rejected",
+                });
+                if (previouslyRejected) {
+                    return trackRejectedResponse();
+                }
+            }
+            await checkQueueCapacity(canonicalRoomId, guestId, {
+                roomOwner: isRoomStaff,
+                maxPendingPerGuest: room.maxPendingPerGuest ?? DEFAULT_MAX_PENDING_PER_GUEST,
+            });
             metadata = await resolveRequestTrack(track);
             const rejected = rejectExplicit(metadata.explicit);
             if (rejected) return rejected;
@@ -138,14 +264,26 @@ export const createRequest = async (req: ExpressRequest, res: Response, next: Ne
         }
         type AdmissionOutcome =
             | { response: Response }
-            | { resolveInput: { id: string; name?: unknown; artist?: unknown; albumImage?: unknown } };
+            | {
+                  resolveInput: {
+                      id: string;
+                      name?: unknown;
+                      artist?: unknown;
+                      albumImage?: unknown;
+                      duration_ms?: unknown;
+                      releaseYear?: unknown;
+                      previewUrl?: unknown;
+                  };
+              };
 
         // Never await Spotify inside the per-room lock: if state changed before acquiring the lock
         // and we still need metadata, exit the lock, resolve once outside it, and re-enter.
         for (let attempt = 0; attempt < 2; attempt++) {
             const outcome = await withQueueAdmission<AdmissionOutcome>(canonicalRoomId, async () => {
-                // updateRoom changes allowExplicit under this lock, so this read holds until the write below.
-                const latestRoom = await Room.findById(room._id).select("active allowExplicit").lean();
+                // updateRoom changes allowExplicit/acceptingRequests/maxPendingPerGuest/doNotPlay/crateOnlyMode under this lock.
+                const latestRoom = await Room.findById(room._id)
+                    .select("roomCreator active allowExplicit acceptingRequests maxPendingPerGuest crateOnlyMode doNotPlay")
+                    .lean();
                 if (!latestRoom) {
                     return {
                         response: res.status(404).json({
@@ -173,22 +311,61 @@ export const createRequest = async (req: ExpressRequest, res: Response, next: Ne
                             if (rejected) return { response: rejected };
                         }
                     } else {
+                        if (!isRoomStaff && latestRoom.acceptingRequests === false) {
+                            return { response: requestsPausedResponse() };
+                        }
                         if (!metadata) return { resolveInput: track };
                         const rejected = rejectExplicit(metadata.explicit);
                         if (rejected) return { response: rejected };
                     }
                 }
                 if (!queued) {
+                    if (!isRoomStaff && latestRoom.acceptingRequests === false) {
+                        return { response: requestsPausedResponse() };
+                    }
+                    if (!isRoomStaff) {
+                        const previouslyRejected = await Request.exists({
+                            roomId: room._id,
+                            "track.spotifyTrackId": spotifyTrackId,
+                            status: "rejected",
+                        });
+                        if (previouslyRejected) {
+                            return { response: trackRejectedResponse() };
+                        }
+                    }
                     if (!metadata) return { resolveInput: track };
-                    await checkQueueCapacity(canonicalRoomId, guestId, capacity);
+                    if (!isRoomStaff) {
+                        const dnpCheck = isTrackBlockedByDoNotPlay(metadata, latestRoom.doNotPlay);
+                        if (dnpCheck.blocked) {
+                            return { response: trackBlockedResponse() };
+                        }
+                        if (latestRoom.crateOnlyMode === true) {
+                            const { inLibrary } = await isTrackInDjLibrary(latestRoom.roomCreator, metadata);
+                            if (!inLibrary) {
+                                return { response: crateOnlyBlockedResponse() };
+                            }
+                        }
+                    }
+                    await checkQueueCapacity(canonicalRoomId, guestId, {
+                        roomOwner: isRoomStaff,
+                        maxPendingPerGuest: latestRoom.maxPendingPerGuest ?? DEFAULT_MAX_PENDING_PER_GUEST,
+                    });
                 }
                 let request = queued;
                 let alreadyQueued = Boolean(queued);
                 if (!request) {
                     try {
                         const result = await Request.findOneAndUpdate(filter, { $setOnInsert: {
-                            roomId: room._id, guestId, status: "pending", votes: 0, playedAt: null, completedAt: null,
-                            requestedBy: requestedBy || null,
+                            roomId: room._id,
+                            guestId,
+                            status: "pending",
+                            votes: 0,
+                            playedAt: null,
+                            completedAt: null,
+                            rejectedReason: null,
+                            rejectedAt: null,
+                            requestedBy: normalizedRequestedBy,
+                            dedication: normalizedDedication,
                             track: metadata,
                         } }, { upsert: true, returnDocument: "after", includeResultMetadata: true, setDefaultsOnInsert: false, runValidators: true });
                         request = result.value;
@@ -203,7 +380,7 @@ export const createRequest = async (req: ExpressRequest, res: Response, next: Ne
                 const result = await castVote(String(request._id), guestId);
                 if (!result.alreadyVoted) emitToRoom(canonicalRoomId, alreadyQueued ? "request:updated" : "request:created", result.request);
                 if (!alreadyQueued) {
-                    trackEvent("request_submitted", { roomOwner: capacity.roomOwner }, { roomId: canonicalRoomId });
+                    trackEvent("request_submitted", { roomOwner: isRoomStaff }, { roomId: canonicalRoomId });
                 } else if (!result.alreadyVoted) {
                     trackEvent("request_upvoted", { source: "duplicate_submit" }, { roomId: canonicalRoomId });
                 }
@@ -231,7 +408,8 @@ export const createRequest = async (req: ExpressRequest, res: Response, next: Ne
  */
 export const upvoteRequest = async (req: ExpressRequest, res: Response, next: NextFunction) => {
     try {
-        const result = await castVote(req.body.requestId, req.cookies.sway_guest);
+        const { requestId } = req.body ?? {};
+        const result = await castVote(requestId, req.cookies.sway_guest);
         // The route only carries a request ID; expose the room to the request log.
         res.locals.roomId = String(result.request.roomId);
         if (!result.alreadyVoted) {
@@ -342,6 +520,313 @@ export const deleteRequest = async (req: ExpressRequest<{ requestId: string }>, 
         return res.status(200).json({
             success: true,
             message: "Request has been removed.",
+        });
+    } catch (err) {
+        next(err);
+    }
+};
+
+const MAX_REJECT_REASON_LENGTH = 200;
+const MAX_BATCH_IDS = 100;
+
+function parseRejectionReason(raw: unknown): { value: string | null } | { error: string } {
+    if (raw === undefined || raw === null) return { value: null };
+    if (typeof raw !== "string") return { error: "Rejection reason must be text." };
+    const trimmed = raw.trim();
+    if (trimmed.length > MAX_REJECT_REASON_LENGTH) {
+        return { error: `Rejection reason must be ${MAX_REJECT_REASON_LENGTH} characters or fewer.` };
+    }
+    return { value: trimmed.length > 0 ? trimmed : null };
+}
+
+/**
+ * @desc    Reject a pending Song Request with an optional reason
+ * @route   PUT /api/requests/:requestId/reject
+ * @access  PRIVATE (host or accepted moderator)
+ */
+export const rejectSongRequest = async (req: ExpressRequest<{ requestId: string }>, res: Response, next: NextFunction) => {
+    const parsedReason = parseRejectionReason(req.body?.reason);
+    if ("error" in parsedReason) {
+        return res.status(400).json({
+            success: false,
+            error: "Invalid rejection reason",
+            message: parsedReason.error,
+        });
+    }
+
+    try {
+        const result = await rejectRequest(req.params.requestId, req.user!.id, parsedReason.value);
+        res.locals.roomId = String(result.request.roomId);
+        if (result.changed) {
+            emitToRoom(result.request.roomId, "request:updated", result.request);
+            trackEvent("request_rejected", { hasReason: Boolean(parsedReason.value) }, { roomId: String(result.request.roomId) });
+        }
+        return res.status(200).json({
+            success: true,
+            changed: result.changed,
+            message: "Request rejected.",
+            request: result.request,
+        });
+    } catch (err) {
+        next(err);
+    }
+};
+
+/**
+ * @desc    Restore a rejected Song Request back to pending
+ * @route   PUT /api/requests/:requestId/restore
+ * @access  PRIVATE (host or accepted moderator)
+ */
+export const restoreSongRequest = async (req: ExpressRequest<{ requestId: string }>, res: Response, next: NextFunction) => {
+    try {
+        const result = await restoreRequest(req.params.requestId, req.user!.id);
+        res.locals.roomId = String(result.request.roomId);
+        if (result.changed) {
+            emitToRoom(result.request.roomId, "request:updated", result.request);
+            trackEvent("request_restored", undefined, { roomId: String(result.request.roomId) });
+        }
+        return res.status(200).json({
+            success: true,
+            changed: result.changed,
+            message: "Request restored to queue.",
+            request: result.request,
+        });
+    } catch (err) {
+        next(err);
+    }
+};
+
+/**
+ * @desc    Batch delete or reject pending Song Requests in a room
+ * @route   PUT /api/requests/batch
+ * @access  PRIVATE (host or accepted moderator)
+ */
+export const batchModerateRequests = async (req: ExpressRequest, res: Response, next: NextFunction) => {
+    const { roomId, requestIds, action, reason } = req.body ?? {};
+
+    if (typeof roomId !== "string" || !mongoose.Types.ObjectId.isValid(roomId)) {
+        return res.status(400).json({
+            success: false,
+            error: "Invalid Credentials: invalid room id",
+            message: "A valid room ID is required.",
+        });
+    }
+
+    if (action !== "delete" && action !== "reject") {
+        return res.status(400).json({
+            success: false,
+            error: "Invalid Credentials: invalid action",
+            message: "Batch action must be 'delete' or 'reject'.",
+        });
+    }
+
+    if (
+        !Array.isArray(requestIds)
+        || requestIds.length === 0
+        || requestIds.length > MAX_BATCH_IDS
+        || !requestIds.every((id) => typeof id === "string" && mongoose.Types.ObjectId.isValid(id))
+    ) {
+        return res.status(400).json({
+            success: false,
+            error: "Invalid Credentials: invalid requestIds",
+            message: `Provide between 1 and ${MAX_BATCH_IDS} valid request IDs.`,
+        });
+    }
+
+    const parsedReason = parseRejectionReason(reason);
+    if ("error" in parsedReason) {
+        return res.status(400).json({
+            success: false,
+            error: "Invalid rejection reason",
+            message: parsedReason.error,
+        });
+    }
+
+    try {
+        const room = await assertRoomModerationAccess(roomId, req.user!.id);
+        const canonicalRoomId = String(room._id);
+        res.locals.roomId = canonicalRoomId;
+
+        const uniqueObjectIds = [...new Set(requestIds)].map((id) => new mongoose.Types.ObjectId(id));
+
+        const result = await withQueueAdmission(canonicalRoomId, async () => {
+            const matched = await Request.find({
+                _id: { $in: uniqueObjectIds },
+                roomId: room._id,
+                status: "pending",
+            })
+                .select("_id")
+                .lean();
+
+            const matchedObjectIds = matched.map((doc) => doc._id);
+            const affectedIds = matchedObjectIds.map((id) => String(id));
+
+            if (matchedObjectIds.length === 0) {
+                return { affectedIds, updatedDocs: [] as Awaited<ReturnType<typeof Request.find>> };
+            }
+
+            if (action === "delete") {
+                await Request.deleteMany({ _id: { $in: matchedObjectIds }, roomId: room._id, status: "pending" });
+                await Vote.deleteMany({ requestId: { $in: matchedObjectIds } });
+                return { affectedIds, updatedDocs: [] as Awaited<ReturnType<typeof Request.find>> };
+            }
+
+            const now = new Date();
+            await Request.updateMany(
+                { _id: { $in: matchedObjectIds }, roomId: room._id, status: "pending" },
+                {
+                    $set: {
+                        status: "rejected",
+                        rejectedReason: parsedReason.value,
+                        rejectedAt: now,
+                    },
+                    $unset: { demotedRequestId: 1 },
+                },
+            );
+            const updatedDocs = await Request.find({ _id: { $in: matchedObjectIds } });
+            return { affectedIds, updatedDocs };
+        });
+
+        if (action === "delete") {
+            for (const id of result.affectedIds) {
+                emitToRoom(room._id, "request:deleted", { roomId: canonicalRoomId, requestId: id });
+            }
+        } else {
+            for (const doc of result.updatedDocs) {
+                emitToRoom(room._id, "request:updated", doc);
+            }
+        }
+
+        if (result.affectedIds.length > 0) {
+            trackEvent("requests_batch_moderated", { action, count: result.affectedIds.length }, { roomId: canonicalRoomId });
+        }
+
+        return res.status(200).json({
+            success: true,
+            action,
+            affectedCount: result.affectedIds.length,
+            affectedIds: result.affectedIds,
+        });
+    } catch (err) {
+        next(err);
+    }
+};
+
+/**
+ * @desc    Remove the guest's vote from a pending Song Request
+ * @route   DELETE /api/requests/:requestId/vote
+ * @access  PUBLIC
+ */
+export const unvoteSongRequest = async (req: ExpressRequest<{ requestId: string }>, res: Response, next: NextFunction) => {
+    try {
+        const result = await removeVote(req.params.requestId, req.cookies.sway_guest);
+        if (result.voteNotFound) {
+            return res.status(404).json({
+                success: false,
+                error: "Vote not found",
+                message: "You have not voted for this song.",
+            });
+        }
+        res.locals.roomId = String(result.request.roomId);
+        emitToRoom(result.request.roomId, "request:updated", result.request);
+        trackEvent("request_unvoted", undefined, { roomId: String(result.request.roomId) });
+        return res.status(200).json({
+            success: true,
+            request: { ...result.request.toObject(), hasVoted: false },
+            hasVoted: false,
+        });
+    } catch (err) {
+        next(err);
+    }
+};
+
+/**
+ * @desc    Guest withdraws their own pending Song Request
+ * @route   DELETE /api/requests/:requestId/withdraw
+ * @access  PUBLIC
+ */
+export const withdrawSongRequest = async (req: ExpressRequest<{ requestId: string }>, res: Response, next: NextFunction) => {
+    const { requestId } = req.params;
+
+    if (!mongoose.Types.ObjectId.isValid(requestId)) {
+        return res.status(404).json({
+            success: false,
+            error: "Resource not found",
+            message: "Request not found.",
+        });
+    }
+
+    try {
+        const existing = await Request.findById(requestId).select("roomId").lean();
+        if (!existing) {
+            return res.status(404).json({
+                success: false,
+                error: "Resource not found",
+                message: "Request not found.",
+            });
+        }
+
+        const canonicalRoomId = String(existing.roomId);
+        const guestId = req.cookies.sway_guest;
+
+        const outcome = await withQueueAdmission(canonicalRoomId, async () => {
+            const target = await Request.findById(requestId).select("+guestId");
+            if (!target) {
+                return { status: 404 as const, body: { success: false, error: "Resource not found", message: "Request not found." } };
+            }
+            const room = await Room.findById(target.roomId).select("active").lean();
+            if (!room) {
+                return { status: 404 as const, body: { success: false, error: "Resource not found", message: "Room not found." } };
+            }
+            if (!room.active) {
+                return {
+                    status: 409 as const,
+                    body: {
+                        success: false,
+                        code: "ROOM_ENDED",
+                        error: "Conflict - room has ended",
+                        message: "This room has ended.",
+                    },
+                };
+            }
+            if (!guestId || !target.guestId || target.guestId !== guestId) {
+                return {
+                    status: 403 as const,
+                    body: {
+                        success: false,
+                        error: "Forbidden",
+                        message: "You can only withdraw your own pending requests.",
+                    },
+                };
+            }
+            if (target.status !== "pending") {
+                return {
+                    status: 409 as const,
+                    body: {
+                        success: false,
+                        error: "Conflict",
+                        message: "Only pending requests can be withdrawn.",
+                    },
+                };
+            }
+
+            await Request.findOneAndDelete({ _id: target._id, status: "pending", guestId });
+            await Vote.deleteMany({ requestId: target._id });
+
+            return { status: 200 as const, withdrawnId: String(target._id), roomId: String(target.roomId) };
+        });
+
+        if (outcome.status !== 200) {
+            return res.status(outcome.status).json(outcome.body);
+        }
+
+        res.locals.roomId = outcome.roomId;
+        emitToRoom(outcome.roomId, "request:deleted", { requestId: outcome.withdrawnId, roomId: outcome.roomId });
+        trackEvent("request_withdrawn", undefined, { roomId: outcome.roomId });
+
+        return res.status(200).json({
+            success: true,
+            withdrawnId: outcome.withdrawnId,
         });
     } catch (err) {
         next(err);
@@ -462,13 +947,22 @@ export const updateRequestBoothMeta = async (
  */
 export const fetchRoomRequests = async (req: ExpressRequest<{ roomId: string }>, res: Response) => {
     const { roomId } = req.params;
-    const { scope } = req.query;
+    const { scope, cursor, limit } = req.query;
 
     if (!mongoose.Types.ObjectId.isValid(roomId)) {
         return res.status(404).json({
             success: false,
             error: "Resource not found",
             message: "Room not found.",
+        });
+    }
+
+    const pagination = parsePaginationQuery(cursor, limit);
+    if ("error" in pagination) {
+        return res.status(400).json({
+            success: false,
+            error: pagination.error,
+            message: pagination.message,
         });
     }
 
@@ -480,8 +974,8 @@ export const fetchRoomRequests = async (req: ExpressRequest<{ roomId: string }>,
             req.user && hasModeratorsFlag(req.user)
                 ? await isAcceptedModeratorOrOwner(roomId, req.user._id)
                 : false;
-        const requests = await listRoomRequests(filter, req.cookies.sway_guest, includeBoothMeta);
-        if (!requests) {
+        const result = await listRoomRequests(filter, req.cookies.sway_guest, includeBoothMeta, pagination);
+        if (!result) {
             return res.status(404).json({
                 success: false,
                 error: "Resource not found",
@@ -489,7 +983,12 @@ export const fetchRoomRequests = async (req: ExpressRequest<{ roomId: string }>,
             });
         }
 
-        return res.status(200).json({ success: true, requests });
+        return res.status(200).json({
+            success: true,
+            requests: result.requests,
+            meta: result.meta,
+            ...(result.pagination ? { pagination: result.pagination } : {}),
+        });
     } catch (err) {
         req.log.error({ err }, "There was an error while fetching the requests for a room");
         return res.status(500).json({
@@ -547,7 +1046,7 @@ export const fetchRequestDetails = async (req: ExpressRequest<{ requestId: strin
  */
 export const filterRequests = async (req: ExpressRequest<{ roomId: string }>, res: Response) => {
     const { roomId } = req.params;
-    const { status } = req.query;
+    const { status, cursor, limit } = req.query;
 
     try {
         // Validate status
@@ -567,16 +1066,26 @@ export const filterRequests = async (req: ExpressRequest<{ roomId: string }>, re
             });
         }
 
+        const pagination = parsePaginationQuery(cursor, limit);
+        if ("error" in pagination) {
+            return res.status(400).json({
+                success: false,
+                error: pagination.error,
+                message: pagination.message,
+            });
+        }
+
         const includeBoothMeta =
             req.user && hasModeratorsFlag(req.user)
                 ? await isAcceptedModeratorOrOwner(roomId, req.user._id)
                 : false;
-        const requests = await listRoomRequests(
+        const result = await listRoomRequests(
             isRequestStatus(status) ? { roomId, status } : { roomId },
             req.cookies.sway_guest,
             includeBoothMeta,
+            pagination,
         );
-        if (!requests) {
+        if (!result) {
             return res.status(404).json({
                 success: false,
                 error: "Resource not found",
@@ -584,7 +1093,12 @@ export const filterRequests = async (req: ExpressRequest<{ roomId: string }>, re
             });
         }
 
-        return res.status(200).json({ success: true, requests });
+        return res.status(200).json({
+            success: true,
+            requests: result.requests,
+            meta: result.meta,
+            ...(result.pagination ? { pagination: result.pagination } : {}),
+        });
     } catch (err) {
         req.log.error({ err }, "There was an error attempting to filter requests");
         return res.status(500).json({
@@ -601,42 +1115,142 @@ type RoomRequestsFilter = {
     status?: RequestStatus | { $in: RequestStatus[] };
 };
 
+export type ParsedPagination =
+    | { enabled: false }
+    | { enabled: true; limit: number; offset: number };
+
+const DEFAULT_PAGINATION_LIMIT = 50;
+const MAX_PAGINATION_LIMIT = 100;
+
+export function parsePaginationQuery(
+    rawCursor: unknown,
+    rawLimit: unknown,
+): ParsedPagination | { error: string; message: string } {
+    const hasLimit = rawLimit !== undefined && rawLimit !== "";
+    const hasCursor = rawCursor !== undefined && rawCursor !== "";
+    if (!hasLimit && !hasCursor) {
+        return { enabled: false };
+    }
+
+    let limit = DEFAULT_PAGINATION_LIMIT;
+    if (hasLimit) {
+        const str = typeof rawLimit === "string" ? rawLimit.trim() : "";
+        if (!/^\d+$/.test(str)) {
+            return {
+                error: "Invalid pagination limit",
+                message: `Limit must be an integer between 1 and ${MAX_PAGINATION_LIMIT}.`,
+            };
+        }
+        limit = Number(str);
+        if (!Number.isInteger(limit) || limit < 1 || limit > MAX_PAGINATION_LIMIT) {
+            return {
+                error: "Invalid pagination limit",
+                message: `Limit must be an integer between 1 and ${MAX_PAGINATION_LIMIT}.`,
+            };
+        }
+    }
+
+    let offset = 0;
+    if (hasCursor) {
+        const str = typeof rawCursor === "string" ? rawCursor.trim() : "";
+        if (!/^\d+$/.test(str)) {
+            return {
+                error: "Invalid pagination cursor",
+                message: "Cursor must be a valid pagination token.",
+            };
+        }
+        offset = Number(str);
+        if (!Number.isSafeInteger(offset) || offset < 0) {
+            return {
+                error: "Invalid pagination cursor",
+                message: "Cursor must be a valid pagination token.",
+            };
+        }
+    }
+
+    return { enabled: true, limit, offset };
+}
+
 const validStatuses: readonly unknown[] = ["pending", "playing", "played", "rejected"] satisfies RequestStatus[];
 const isRequestStatus = (value: unknown): value is RequestStatus => validStatuses.includes(value);
 
 /**
- * A room's requests, sorted by votes, with the guest's `hasVoted` on each, or null if the room doesn't exist.
- * Guests poll this, so the three reads run in parallel (one database round trip of latency instead of three),
- * the room check skips the stored QR image, and rows come back as plain objects instead of Mongoose documents.
+ * A room's requests, sorted by votes, with the guest's `hasVoted` and `isMine` on each
+ * (never leaking `guestId`), plus additive queue `meta` counts and optional cursor pagination.
  */
 async function listRoomRequests(
     filter: RoomRequestsFilter,
     guestId: string,
     includeBoothMeta = false,
+    pagination: ParsedPagination = { enabled: false },
 ) {
-    const requestQuery = Request.find(filter).sort({ votes: -1, createdAt: 1, _id: 1 });
-    if (includeBoothMeta) {
-        requestQuery.select("+boothNote +boothNoteBy +boothFlagged");
+    const requestQuery = Request.find(filter)
+        .sort({ votes: -1, createdAt: 1, _id: 1 })
+        .select(includeBoothMeta ? "+guestId +boothNote +boothNoteBy +boothFlagged" : "+guestId");
+
+    if (pagination.enabled) {
+        requestQuery.skip(pagination.offset).limit(pagination.limit + 1);
     }
-    const [room, requests, votes] = await Promise.all([
-        Room.exists({ _id: filter.roomId }),
+
+    const [room, rawRequests, votes, roomPendingCount, guestPendingCount] = await Promise.all([
+        Room.findById(filter.roomId).select("maxPendingPerGuest").lean(),
         requestQuery.lean(),
         Vote.find({ roomId: filter.roomId, guestId }).select("requestId").lean(),
+        Request.countDocuments({ roomId: filter.roomId, status: "pending" }),
+        guestId ? Request.countDocuments({ roomId: filter.roomId, guestId, status: "pending" }) : Promise.resolve(0),
     ]);
     if (!room) return null;
+
+    let rows = rawRequests;
+    let pageMeta: { limit: number; hasMore: boolean; nextCursor: string | null } | undefined;
+    if (pagination.enabled) {
+        const hasMore = rawRequests.length > pagination.limit;
+        rows = hasMore ? rawRequests.slice(0, pagination.limit) : rawRequests;
+        pageMeta = {
+            limit: pagination.limit,
+            hasMore,
+            nextCursor: hasMore ? String(pagination.offset + rows.length) : null,
+        };
+    }
+
     const voted = new Set(votes.map((vote) => String(vote.requestId)));
     // Plain objects skip schema defaults, so older rows missing these fields still match the client's types.
-    return requests.map((request) => ({
-        playedAt: null,
-        completedAt: null,
-        ...request,
-        ...(includeBoothMeta
-            ? {
-                  boothNote: request.boothNote ?? null,
-                  boothNoteBy: request.boothNoteBy ?? null,
-                  boothFlagged: Boolean(request.boothFlagged),
-              }
-            : {}),
-        hasVoted: voted.has(String(request._id)),
-    }));
+    const requests = rows.map((request) => {
+        const {
+            guestId: rowGuestId,
+            demotedRequestId: _demotedRequestId,
+            boothNote,
+            boothNoteBy,
+            boothFlagged,
+            ...safeRequest
+        } = request;
+        return {
+            playedAt: null,
+            completedAt: null,
+            dedication: null,
+            rejectedReason: null,
+            rejectedAt: null,
+            ...safeRequest,
+            ...(includeBoothMeta
+                ? {
+                      boothNote: boothNote ?? null,
+                      boothNoteBy: boothNoteBy ?? null,
+                      boothFlagged: Boolean(boothFlagged),
+                  }
+                : {}),
+            hasVoted: voted.has(String(request._id)),
+            isMine: Boolean(guestId && rowGuestId && rowGuestId === guestId),
+        };
+    });
+
+    return {
+        requests,
+        meta: {
+            guestPendingCount,
+            maxPendingPerGuest: room.maxPendingPerGuest ?? DEFAULT_MAX_PENDING_PER_GUEST,
+            roomPendingCount,
+            maxRoomPending: MAX_ROOM_PENDING,
+        },
+        ...(pageMeta ? { pagination: pageMeta } : {}),
+    };
 }

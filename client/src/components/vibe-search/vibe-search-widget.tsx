@@ -262,6 +262,8 @@ export function VibeSearchWidget({ className }: VibeSearchWidgetProps) {
                       <img
                         src={track.albumImage}
                         alt={`Album art for ${track.name}`}
+                        loading="lazy"
+                        decoding="async"
                         className="size-11 shrink-0 rounded-md bg-white/10 object-cover"
                       />
                     ) : (

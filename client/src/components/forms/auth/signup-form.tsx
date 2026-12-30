@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { toast } from 'sonner';
+import { toast } from '@/lib/toast';
 import { useEmailAvailabilityQuery, useSignupMutation } from '@/api/auth';
 import { getApiErrorMessage } from '@/api/client';
 import { useDebouncedValue } from '@/hooks/use-debounced-value';
@@ -49,7 +49,9 @@ export function SignupForm({ className, ...props }: React.ComponentProps<'form'>
 
     try {
       const { user } = await signupMutation.mutateAsync({ email: normalizedEmail, password });
-      toast.success('Welcome!', { description: "We're excited to get you started." });
+      toast.success('Welcome!', {
+        description: "We're excited to get you started.",
+      });
       navigate(user.hasUsername ? '/dashboard' : '/username', { replace: true });
     } catch (error) {
       setFormError(getApiErrorMessage(error, 'Unable to create your account.'));

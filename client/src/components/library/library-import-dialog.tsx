@@ -19,7 +19,7 @@ import {
   TrendingUp,
   Upload,
 } from "lucide-react"
-import { toast } from "sonner"
+import { toast } from "@/lib/toast"
 
 import { getApiErrorMessage } from "@/api/client"
 import {
@@ -351,12 +351,8 @@ export function LibraryImportDialog({
 
         const importedCrates = response.import.crateCount
         const importedTracks = response.import.uniqueTrackCount
-        toast.success(getPlatformSuccessTitle(result), {
-          description: `${formatCount(importedCrates)} crate${
-            importedCrates === 1 ? "" : "s"
-          } and ${formatCount(importedTracks)} unique track${
-            importedTracks === 1 ? "" : "s"
-          } are now in Sway.`,
+        toast.success(`${getPlatformSuccessTitle(result)}!`, {
+          description: `${formatCount(importedCrates)} crate(s) and ${formatCount(importedTracks)} unique track(s) are now in Sway.`,
         })
       } catch (error) {
         setErrorMessage(

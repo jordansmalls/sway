@@ -1,16 +1,23 @@
 import type { NextFunction, Request, Response } from "express";
 
+export type FeatureFlagKey = "moderators" | "recapShareCard";
+
 type UserWithFlags = {
     featureFlags?: {
         moderators?: boolean | null;
+        recapShareCard?: boolean | null;
     } | null;
 } | null | undefined;
 
 export const hasModeratorsFlag = (user: UserWithFlags): boolean =>
     Boolean(user?.featureFlags?.moderators);
 
+export const hasRecapShareCardFlag = (user: UserWithFlags): boolean =>
+    Boolean(user?.featureFlags?.recapShareCard);
+
 export const serializeFeatureFlags = (user: UserWithFlags) => ({
     moderators: hasModeratorsFlag(user),
+    recapShareCard: hasRecapShareCardFlag(user),
 });
 
 export const requireModeratorsFlag = (req: Request, res: Response, next: NextFunction) => {

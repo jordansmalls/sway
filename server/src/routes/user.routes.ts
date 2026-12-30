@@ -4,6 +4,8 @@ import {
     updateProfile,
     updatePassword,
     getUserProfile,
+    getDefaultDoNotPlay,
+    updateDefaultDoNotPlay,
     toggleFeatureFlag,
     deleteAccount,
     fetchUserActiveRoom,
@@ -38,6 +40,20 @@ router.post("/password", protect, djLimiter, updatePassword);
  * @access  PRIVATE
  */
 router.get("/me", protect, djLimiter, getUserProfile);
+
+/**
+ * @desc    Get DJ default Do Not Play list
+ * @route   GET /api/users/do-not-play
+ * @access  PRIVATE
+ */
+router.get("/do-not-play", protect, djLimiter, getDefaultDoNotPlay);
+
+/**
+ * @desc    Update DJ default Do Not Play list
+ * @route   PUT /api/users/do-not-play
+ * @access  PRIVATE
+ */
+router.put("/do-not-play", protect, djLimiter, updateDefaultDoNotPlay);
 
 /**
  * @desc    Toggle an account feature flag with an access code

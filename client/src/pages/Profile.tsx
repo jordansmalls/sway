@@ -226,7 +226,7 @@ function SongGrid({ songs, loading, metric }: { songs?: AnalyticsSong[]; loading
     <div className="grid grid-cols-3 gap-0.5 bg-border sm:grid-cols-4">
       {songs.map((song) => (
         <a key={`${song.spotifyTrackId}-${song.title}`} href={song.spotifyLink} target="_blank" rel="noreferrer" className="group relative aspect-square overflow-hidden bg-muted">
-          {song.albumArtUrl ? <img src={song.albumArtUrl} alt={`${song.title} by ${song.artist}`} className="size-full object-cover transition duration-300 group-hover:scale-105" /> : <div className="flex size-full items-center justify-center"><Music2 className="size-6 text-muted-foreground" /></div>}
+          {song.albumArtUrl ? <img src={song.albumArtUrl} alt={`${song.title} by ${song.artist}`} loading="lazy" decoding="async" className="size-full object-cover transition duration-300 group-hover:scale-105" /> : <div className="flex size-full items-center justify-center"><Music2 className="size-6 text-muted-foreground" /></div>}
           <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 to-transparent px-2 pb-2 pt-8 text-white sm:px-3 sm:pb-3">
             <div className="truncate text-[11px] font-semibold sm:text-sm">{song.title}</div>
             <div className="truncate text-[9px] text-white/70 sm:text-xs">{song.artist} · {metric(song)}</div>

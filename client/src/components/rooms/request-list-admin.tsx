@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Play, RotateCcw, Check, Trash2, Music, ThumbsUp, PackageOpen, History, Star, StickyNote } from 'lucide-react';
 import { useParams } from 'react-router-dom';
 import { ScrollArea } from '@/components/ui/scroll-area';
@@ -18,13 +18,23 @@ import { cn } from '@/lib/utils';
 import { formatTimeOfDay } from '@/lib/format';
 import { AnimatedList } from '@/registry/magicui/animated-list';
 import { ExplicitBadge } from './explicit-badge';
-import { toast } from 'sonner';
+import { toast } from '@/lib/toast';
 import { getApiErrorMessage } from '@/api/client';
 import { useDemoSession } from '@/components/demo/demo-context';
 import { useRoomDetailsQuery } from '@/api/rooms';
 import { useCurrentUser } from '@/api/users';
 import { hasModeratorsFeature } from '@/lib/feature-flags';
-import { useLibraryMatchQuery, type LibraryMatchEntry, type LibraryMatchTrackQuery } from '@/api/library';
+import {
+  countAdminQueueFilters,
+  DEFAULT_ADMIN_QUEUE_FILTERS,
+  filterAdminQueueRequests,
+  hasActiveAdminQueueFilters,
+  useLibraryMatchQuery,
+  type AdminQueueFilters,
+  type LibraryMatchAnchorTrack,
+  type LibraryMatchEntry,
+  type LibraryMatchTrackQuery,
+} from '@/api/library';
 import {
   sortRequestsForQueue,
   useMarkRequestPlayedMutation,
@@ -35,7 +45,7 @@ import {
   useUpdateRequestBoothMetaMutation,
 } from '@/api/requests';
 import type { RequestStatus, SongRequest } from '@/api/types';
-import { InCrateBadge } from './in-crate-badge';
+import { InCrateBadge, MixFitBadge } from './in-crate-badge';
 
 type AdminRequestTab = 'queue' | 'played';
 
@@ -113,7 +123,7 @@ interface AdminRequestRowProps {
   hasLibrary: boolean;
 }
 
-const AdminRequestRow = ({
+const AdminRequestRow = React.memo(function AdminRequestRow({
   request,
   index,
   statusLabel,
@@ -126,7 +136,7 @@ const AdminRequestRow = ({
   actionPending,
   crateMatch,
   hasLibrary,
-}: AdminRequestRowProps) => {
+}: AdminRequestRowProps) {
   const playedTime =
     request.status === 'played'
       ? formatTimeOfDay(request.playedAt) || formatTimeOfDay(request.updatedAt)
@@ -151,6 +161,8 @@ const AdminRequestRow = ({
               <img
                 src={request.track.albumArtUrl}
                 alt={`Album art for ${request.track.title}`}
+                loading="lazy"
+                decoding="async"
                 className="size-11 shrink-0 rounded-md object-cover"
               />
             </a>
@@ -214,6 +226,10 @@ const AdminRequestRow = ({
         </Badge>
 
         <InCrateBadge match={crateMatch} hasLibrary={hasLibrary} />
+
+        {request.status === 'pending' && hasLibrary && (
+          <MixFitBadge mixFit={crateMatch?.mixFit} />
+        )}
 
         <div className="flex shrink-0 items-center gap-1 rounded-full bg-green-50 px-2.5 py-1 text-sm font-medium text-green-700 dark:bg-green-950 dark:text-green-300">
           <ThumbsUp className="size-4" strokeWidth={2} aria-hidden="true" />
@@ -332,7 +348,7 @@ const AdminRequestRow = ({
       </div>
     </div>
   );
-};
+});
 
 const RequestListAdmin: React.FC = () => {
   const demo = useDemoSession();
@@ -350,151 +366,178 @@ const RequestListAdmin: React.FC = () => {
   const undoPlayingMutation = useUndoRequestPlayingMutation();
   const updateBoothMetaMutation = useUpdateRequestBoothMetaMutation();
   const inFlightRef = useRef(new Set<string>());
+  const requestsRef = useRef<SongRequest[] | undefined>(undefined);
+  useEffect(() => {
+    requestsRef.current = requestsQuery.data?.requests;
+  }, [requestsQuery.data?.requests]);
   const [pendingIds, setPendingIds] = useState<ReadonlySet<string>>(new Set());
   const [activeTab, setActiveTab] = useState<AdminRequestTab>('queue');
-  const [flaggedOnly, setFlaggedOnly] = useState(false);
+  const [queueFilters, setQueueFilters] = useState<AdminQueueFilters>(DEFAULT_ADMIN_QUEUE_FILTERS);
   const [noteTarget, setNoteTarget] = useState<SongRequest | null>(null);
   const [noteDraft, setNoteDraft] = useState('');
   const queueTabRef = useRef<HTMLButtonElement>(null);
   const playedTabRef = useRef<HTMLButtonElement>(null);
+  const { mutateAsync: undoMarkAsPlaying } = undoPlayingMutation;
+  const { mutateAsync: markAsPlaying } = markPlayingMutation;
+  const { mutateAsync: markAsPlayed } = markPlayedMutation;
+  const { mutateAsync: removeRequest } = removeRequestMutation;
+  const { mutateAsync: updateBoothMeta } = updateBoothMetaMutation;
 
-  const runRowAction = async <T,>(requestId: string, action: () => Promise<T>): Promise<T | undefined> => {
-    if (inFlightRef.current.has(requestId)) return undefined;
-    inFlightRef.current.add(requestId);
-    setPendingIds(new Set(inFlightRef.current));
-    try {
-      return await action();
-    } finally {
-      inFlightRef.current.delete(requestId);
+  const runRowAction = useCallback(
+    async function executeRowAction<T>(requestId: string, action: () => Promise<T>): Promise<T | undefined> {
+      if (inFlightRef.current.has(requestId)) return undefined;
+      inFlightRef.current.add(requestId);
       setPendingIds(new Set(inFlightRef.current));
-    }
-  };
-
-  const handleUndoMarkAsPlaying = (requestId: string) =>
-    runRowAction(requestId, async () => {
       try {
-        await undoPlayingMutation.mutateAsync({ requestId });
-      } catch (error) {
-        toast.error("Couldn't undo now playing", {
-          description: getApiErrorMessage(error, 'The playback change was not undone. Please try again.'),
-        });
+        return await action();
+      } finally {
+        inFlightRef.current.delete(requestId);
+        setPendingIds(new Set(inFlightRef.current));
       }
-    });
+    },
+    []
+  );
 
-  const handleMarkAsPlaying = (requestId: string) => {
-    if (inFlightRef.current.has(requestId)) return;
-    const target = requestsQuery.data?.requests.find((item) => item._id === requestId);
-    const isReplay = target?.status === 'played';
-    const toastId = !isReplay ? `playing-${requestId}` : undefined;
-
-    const settled = runRowAction(requestId, async () => {
-      try {
-        const result = await markPlayingMutation.mutateAsync({ requestId });
-        if (result.changed === false && toastId) {
-          toast.dismiss(toastId);
+  const handleUndoMarkAsPlaying = useCallback(
+    (requestId: string) =>
+      runRowAction(requestId, async () => {
+        try {
+          await undoMarkAsPlaying({ requestId });
+        } catch (error) {
+          toast.error("Oops. Couldn't undo now playing.", {
+            description: getApiErrorMessage(error, 'The playback change was not undone. Please try again.'),
+          });
         }
-        return result;
-      } catch (error) {
-        toast.error("Couldn't update now playing", {
-          ...(toastId ? { id: toastId } : {}),
-          description: getApiErrorMessage(error, 'The track status was not changed. Please try again.'),
-        });
-        return undefined;
-      }
-    });
+      }),
+    [runRowAction, undoMarkAsPlaying]
+  );
 
-    const showUndoToast = (title: string, artist: string, id?: string) => {
-      let undoTriggered = false;
-      const shownId = toast.success(demo ? 'Now playing in your demo' : 'Now playing', {
-        ...(id ? { id } : {}),
-        description: demo
-          ? `${title} by ${artist} is now at the top of the room. No audio is played.`
-          : `${title} by ${artist}`,
-        action: {
-          label: 'Undo',
-          onClick: () => {
-            if (undoTriggered) return;
-            undoTriggered = true;
-            toast.dismiss(shownId);
-            void settled.then((result) => {
-              if (!result || result.changed === false) return;
-              void handleUndoMarkAsPlaying(result.request._id);
-            });
-          },
-        },
+  const handleMarkAsPlaying = useCallback(
+    (requestId: string) => {
+      if (inFlightRef.current.has(requestId)) return;
+      const target = requestsRef.current?.find((item) => item._id === requestId);
+      const isReplay = target?.status === 'played';
+      const toastId = !isReplay ? `playing-${requestId}` : undefined;
+
+      const settled = runRowAction(requestId, async () => {
+        try {
+          const result = await markAsPlaying({ requestId });
+          if (result.changed === false && toastId) {
+            toast.dismiss(toastId);
+          }
+          return result;
+        } catch (error) {
+          toast.error("Oops. Couldn't update now playing.", {
+            ...(toastId ? { id: toastId } : {}),
+            description: getApiErrorMessage(error, 'The track status was not changed. Please try again.'),
+          });
+          return undefined;
+        }
       });
-    };
 
-    if (!isReplay && target) {
-      showUndoToast(target.track.title, target.track.artist, toastId);
-      return;
-    }
-
-    void settled.then((result) => {
-      if (!result || result.changed === false) return;
-      showUndoToast(result.request.track.title, result.request.track.artist);
-    });
-  };
-
-  const handleMarkAsPlayed = (requestId: string) =>
-    runRowAction(requestId, async () => {
-      const track = requestsQuery.data?.requests.find((item) => item._id === requestId)?.track;
-      const toastId = `played-${requestId}`;
-
-      try {
-        await markPlayedMutation.mutateAsync({ requestId });
-        toast.success('Track marked as played', {
-          id: toastId,
-          description: track
-            ? `${track.title} by ${track.artist} is now in the room's tracklist.`
-            : "The track is now in the room's tracklist.",
+      const showUndoToast = (title: string, artist: string, id?: string) => {
+        let undoTriggered = false;
+        const shownId = toast.success(demo ? 'Now Playing in Your Demo!' : 'Now Playing!', {
+          ...(id ? { id } : {}),
+          description: demo
+            ? `${title} by ${artist} is now at the top of the room. No audio is played.`
+            : `${title} by ${artist} is up now.`,
+          action: {
+            label: 'Undo',
+            onClick: () => {
+              if (undoTriggered) return;
+              undoTriggered = true;
+              toast.dismiss(shownId);
+              void settled.then((result) => {
+                if (!result || result.changed === false) return;
+                void handleUndoMarkAsPlaying(result.request._id);
+              });
+            },
+          },
         });
-      } catch (error) {
-        toast.error("Couldn't mark the track as played", {
-          id: toastId,
-          description: getApiErrorMessage(error, 'The track status was not changed. Please try again.'),
-        });
+      };
+
+      if (!isReplay && target) {
+        showUndoToast(target.track.title, target.track.artist, toastId);
+        return;
       }
-    });
 
-  const handleDeleteRequest = (requestId: string) =>
-    runRowAction(requestId, async () => {
-      const request = requestsQuery.data?.requests.find((item) => item._id === requestId);
-      const wasPlayed = request?.status === 'played';
+      void settled.then((result) => {
+        if (!result || result.changed === false) return;
+        showUndoToast(result.request.track.title, result.request.track.artist);
+      });
+    },
+    [demo, handleUndoMarkAsPlaying, markAsPlaying, runRowAction]
+  );
 
-      try {
-        await removeRequestMutation.mutateAsync({ requestId });
-      } catch (error) {
-        toast.error("Couldn't remove the request", {
-          id: `deleted-${requestId}`,
-          description: getApiErrorMessage(
-            error,
-            wasPlayed
-              ? 'The track is still in the played history. Please try again.'
-              : 'The request is still in the queue. Please try again.'
-          ),
-        });
-      }
-    });
+  const handleMarkAsPlayed = useCallback(
+    (requestId: string) =>
+      runRowAction(requestId, async () => {
+        const track = requestsRef.current?.find((item) => item._id === requestId)?.track;
+        const toastId = `played-${requestId}`;
 
-  const handleToggleFlag = (request: SongRequest) =>
-    runRowAction(request._id, async () => {
-      try {
-        await updateBoothMetaMutation.mutateAsync({
-          requestId: request._id,
-          boothFlagged: !request.boothFlagged,
-        });
-      } catch (error) {
-        toast.error("Couldn't update priority flag", {
-          description: getApiErrorMessage(error, 'Please try again.'),
-        });
-      }
-    });
+        try {
+          await markAsPlayed({ requestId });
+          toast.success('Track Marked as Played.', {
+            id: toastId,
+            description: track
+              ? `${track.title} by ${track.artist} is now in the room's tracklist.`
+              : "The track is now in the room's tracklist.",
+          });
+        } catch (error) {
+          toast.error("Oops. Couldn't mark the track as played.", {
+            id: toastId,
+            description: getApiErrorMessage(error, 'The track status was not changed. Please try again.'),
+          });
+        }
+      }),
+    [runRowAction, markAsPlayed]
+  );
 
-  const handleOpenNoteDialog = (request: SongRequest) => {
+  const handleDeleteRequest = useCallback(
+    (requestId: string) =>
+      runRowAction(requestId, async () => {
+        const request = requestsRef.current?.find((item) => item._id === requestId);
+        const wasPlayed = request?.status === 'played';
+
+        try {
+          await removeRequest({ requestId });
+        } catch (error) {
+          toast.error("Oops. Couldn't remove the request.", {
+            id: `deleted-${requestId}`,
+            description: getApiErrorMessage(
+              error,
+              wasPlayed
+                ? 'The track is still in the played history. Please try again.'
+                : 'The request is still in the queue. Please try again.'
+            ),
+          });
+        }
+      }),
+    [runRowAction, removeRequest]
+  );
+
+  const handleToggleFlag = useCallback(
+    (request: SongRequest) =>
+      runRowAction(request._id, async () => {
+        try {
+          await updateBoothMeta({
+            requestId: request._id,
+            boothFlagged: !request.boothFlagged,
+          });
+        } catch (error) {
+          toast.error("Oops. Couldn't update priority flag.", {
+            description: getApiErrorMessage(error, 'Please try again.'),
+          });
+        }
+      }),
+    [runRowAction, updateBoothMeta]
+  );
+
+  const handleOpenNoteDialog = useCallback((request: SongRequest) => {
     setNoteTarget(request);
     setNoteDraft(request.boothNote ?? '');
-  };
+  }, []);
 
   const handleSaveNote = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -504,10 +547,15 @@ const RequestListAdmin: React.FC = () => {
         requestId: noteTarget._id,
         boothNote: noteDraft.trim() || null,
       });
-      toast.success(noteDraft.trim() ? 'Booth note saved' : 'Booth note cleared');
+      const hasNote = Boolean(noteDraft.trim());
+      toast.success(hasNote ? 'Booth Note Saved.' : 'Booth Note Cleared.', {
+        description: hasNote
+          ? `Private note updated for ${noteTarget.track.title}.`
+          : `Private note removed from ${noteTarget.track.title}.`,
+      });
       setNoteTarget(null);
     } catch (error) {
-      toast.error("Couldn't save booth note", {
+      toast.error("Oops. Couldn't save booth note.", {
         description: getApiErrorMessage(error, 'Please try again.'),
       });
     }
@@ -531,37 +579,77 @@ const RequestListAdmin: React.FC = () => {
     };
   }, [requestsQuery.data?.requests]);
 
-  const flaggedActiveCount = useMemo(
-    () => activeRequests.filter((item) => item.boothFlagged).length,
+  const nowPlayingRequest = useMemo(
+    () => activeRequests.find((item) => item.status === 'playing') ?? null,
     [activeRequests]
   );
 
-  const effectiveFlaggedOnly = activeTab === 'queue' && flaggedOnly && flaggedActiveCount > 0;
-  const visibleRequests =
-    activeTab === 'queue'
-      ? effectiveFlaggedOnly
-        ? activeRequests.filter((item) => item.boothFlagged)
-        : activeRequests
-      : playedRequests;
+  const tabRequests = activeTab === 'queue' ? activeRequests : playedRequests;
+
+  const anchorTrack = useMemo<LibraryMatchAnchorTrack | null>(() => {
+    if (activeTab !== 'queue' || !nowPlayingRequest) return null;
+    return {
+      title: nowPlayingRequest.track.title,
+      artist: nowPlayingRequest.track.artist,
+    };
+  }, [activeTab, nowPlayingRequest]);
+
+  const matchQueries = useMemo<LibraryMatchTrackQuery[]>(
+    () =>
+      tabRequests.map((req) => ({
+        id: req._id,
+        title: req.track.title,
+        artist: req.track.artist,
+      })),
+    [tabRequests]
+  );
+
+  const libraryMatchQuery = useLibraryMatchQuery(matchQueries, {
+    enabled: !demo && tabRequests.length > 0,
+    anchorTrack,
+  });
+
+  const hasLibrary = Boolean(!demo && libraryMatchQuery.data?.hasLibrary);
+  const libraryMatches = libraryMatchQuery.data?.matches;
+
+  const filterCounts = useMemo(
+    () => countAdminQueueFilters(activeRequests, libraryMatches),
+    [activeRequests, libraryMatches]
+  );
+
+  const effectiveQueueFilters = useMemo<AdminQueueFilters>(
+    () => ({
+      mixableNow: queueFilters.mixableNow && hasLibrary && Boolean(nowPlayingRequest),
+      inCrates: queueFilters.inCrates && hasLibrary,
+      highVotes: queueFilters.highVotes,
+      boothFlagged: queueFilters.boothFlagged && modsEnabled,
+    }),
+    [queueFilters, hasLibrary, nowPlayingRequest, modsEnabled]
+  );
+
+  const hasActiveQueueFilters =
+    activeTab === 'queue' && hasActiveAdminQueueFilters(effectiveQueueFilters);
+
+  const visibleRequests = useMemo(
+    () =>
+      activeTab === 'queue'
+        ? filterAdminQueueRequests(activeRequests, effectiveQueueFilters, libraryMatches)
+        : playedRequests,
+    [activeRequests, activeTab, effectiveQueueFilters, libraryMatches, playedRequests]
+  );
 
   const firstPendingId = useMemo(
     () => activeRequests.find((item) => item.status === 'pending')?._id,
     [activeRequests]
   );
 
-  const matchQueries = useMemo<LibraryMatchTrackQuery[]>(
-    () =>
-      visibleRequests.map((req) => ({
-        id: req._id,
-        title: req.track.title,
-        artist: req.track.artist,
-      })),
-    [visibleRequests]
-  );
+  const toggleQueueFilter = useCallback((key: keyof AdminQueueFilters) => {
+    setQueueFilters((prev) => ({ ...prev, [key]: !prev[key] }));
+  }, []);
 
-  const libraryMatchQuery = useLibraryMatchQuery(matchQueries, {
-    enabled: !demo && visibleRequests.length > 0,
-  });
+  const resetQueueFilters = useCallback(() => {
+    setQueueFilters(DEFAULT_ADMIN_QUEUE_FILTERS);
+  }, []);
 
   const handleTabKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
@@ -640,20 +728,120 @@ const RequestListAdmin: React.FC = () => {
             </span>
           </button>
         </div>
-
-        {modsEnabled && activeTab === 'queue' && flaggedActiveCount > 0 && (
-          <Button
-            type="button"
-            size="sm"
-            variant={effectiveFlaggedOnly ? 'secondary' : 'outline'}
-            onClick={() => setFlaggedOnly((prev) => !prev)}
-            className="h-8 gap-1.5 text-xs"
-          >
-            <Star className={cn('size-3.5 text-amber-500', effectiveFlaggedOnly && 'fill-amber-500')} />
-            Priority ({flaggedActiveCount})
-          </Button>
-        )}
       </div>
+
+      {activeTab === 'queue' && activeRequests.length > 0 && (
+        <div
+          role="group"
+          aria-label="Booth queue filters"
+          className="mb-3 flex flex-wrap items-center gap-1.5"
+        >
+          {hasLibrary &&
+            (nowPlayingRequest ? (
+              <button
+                type="button"
+                aria-pressed={effectiveQueueFilters.mixableNow}
+                onClick={() => toggleQueueFilter('mixableNow')}
+                className={cn(
+                  'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                  effectiveQueueFilters.mixableNow
+                    ? 'border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-200'
+                    : 'border-border bg-background text-muted-foreground hover:border-border/80 hover:text-foreground'
+                )}
+              >
+                <span
+                  className="size-1.5 rounded-full bg-emerald-500 dark:bg-emerald-400"
+                  aria-hidden="true"
+                />
+                <span>Mixable Now</span>
+                <span className="tabular-nums opacity-75">{filterCounts.mixableNow}</span>
+              </button>
+            ) : (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <span className="inline-flex">
+                    <button
+                      type="button"
+                      disabled
+                      className="inline-flex cursor-not-allowed items-center gap-1.5 rounded-full border border-border/60 bg-muted/30 px-2.5 py-1 text-xs font-medium text-muted-foreground/60"
+                    >
+                      <span>Mixable Now</span>
+                    </button>
+                  </span>
+                </TooltipTrigger>
+                <TooltipContent>
+                  <p>Mark a track as Now Playing to filter mixable picks</p>
+                </TooltipContent>
+              </Tooltip>
+            ))}
+
+          {hasLibrary && (
+            <button
+              type="button"
+              aria-pressed={effectiveQueueFilters.inCrates}
+              onClick={() => toggleQueueFilter('inCrates')}
+              className={cn(
+                'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                effectiveQueueFilters.inCrates
+                  ? 'border-foreground/20 bg-secondary text-foreground'
+                  : 'border-border bg-background text-muted-foreground hover:border-border/80 hover:text-foreground'
+              )}
+            >
+              <span>In My Crates</span>
+              <span className="tabular-nums opacity-75">{filterCounts.inCrates}</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            aria-pressed={effectiveQueueFilters.highVotes}
+            onClick={() => toggleQueueFilter('highVotes')}
+            className={cn(
+              'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
+              effectiveQueueFilters.highVotes
+                ? 'border-foreground/20 bg-secondary text-foreground'
+                : 'border-border bg-background text-muted-foreground hover:border-border/80 hover:text-foreground'
+            )}
+          >
+            <span>High Votes</span>
+            <span className="tabular-nums opacity-75">{filterCounts.highVotes}</span>
+          </button>
+
+          {modsEnabled && (
+            <button
+              type="button"
+              aria-pressed={effectiveQueueFilters.boothFlagged}
+              onClick={() => toggleQueueFilter('boothFlagged')}
+              className={cn(
+                'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                effectiveQueueFilters.boothFlagged
+                  ? 'border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/50 dark:text-amber-200'
+                  : 'border-border bg-background text-muted-foreground hover:border-border/80 hover:text-foreground'
+              )}
+            >
+              <Star
+                className={cn(
+                  'size-3 text-amber-500',
+                  effectiveQueueFilters.boothFlagged && 'fill-amber-500'
+                )}
+                aria-hidden="true"
+              />
+              <span>Booth Flagged</span>
+              <span className="tabular-nums opacity-75">{filterCounts.boothFlagged}</span>
+            </button>
+          )}
+
+          {hasActiveQueueFilters && (
+            <button
+              type="button"
+              onClick={resetQueueFilters}
+              className="inline-flex items-center rounded-full px-2 py-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              Clear
+            </button>
+          )}
+        </div>
+      )}
 
       <div
         id={`admin-requests-panel-${activeTab}`}
@@ -662,6 +850,22 @@ const RequestListAdmin: React.FC = () => {
       >
         {visibleRequests.length === 0 ? (
           activeTab === 'queue' ? (
+            hasActiveQueueFilters ? (
+              <div className="flex h-[240px] flex-col items-center justify-center gap-3 rounded-xl border border-border/50 bg-card px-5 text-center">
+                <p className="text-sm text-muted-foreground">
+                  No queued tracks match this filter.
+                </p>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={resetQueueFilters}
+                  className="h-8 text-xs"
+                >
+                  Reset filters
+                </Button>
+              </div>
+            ) : (
             <div className="flex h-[360px] flex-col items-center justify-center rounded-xl border border-border/50 bg-card px-5 sm:h-[500px]">
               {/* Illustration */}
 
@@ -686,6 +890,7 @@ const RequestListAdmin: React.FC = () => {
                 </p>
               </div>
             </div>
+            )
           ) : (
             <div className="flex h-[360px] flex-col items-center justify-center rounded-xl border border-border/50 bg-card px-5 sm:h-[500px]">
               <div className="relative mb-8">
@@ -711,23 +916,30 @@ const RequestListAdmin: React.FC = () => {
         ) : (
           <ScrollArea className="h-[min(700px,calc(100dvh-10rem))] min-h-[420px] w-full rounded-xl border bg-background">
             <AnimatedList key={activeTab} delay={60}>
-              {visibleRequests.map((request, index) => (
-                <AdminRequestRow
-                  key={request._id}
-                  request={request}
-                  index={index}
-                  statusLabel={getQueueStatusLabel(request, firstPendingId)}
-                  crateMatch={libraryMatchQuery.data?.matches[request._id]}
-                  hasLibrary={Boolean(!demo && libraryMatchQuery.data?.hasLibrary)}
-                  onMarkAsPlaying={handleMarkAsPlaying}
-                  onMarkAsPlayed={handleMarkAsPlayed}
-                  onDeleteRequest={handleDeleteRequest}
-                  onToggleFlag={handleToggleFlag}
-                  onEditNote={handleOpenNoteDialog}
-                  showBoothTools={modsEnabled}
-                  actionPending={pendingIds.has(request._id)}
-                />
-              ))}
+              {visibleRequests.map((request, index) => {
+                const crateMatch = libraryMatchQuery.data?.matches[request._id];
+                return (
+                  <AdminRequestRow
+                    key={request._id}
+                    request={request}
+                    index={index}
+                    statusLabel={getQueueStatusLabel(request, firstPendingId)}
+                    crateMatch={crateMatch}
+                    hasLibrary={Boolean(
+                      !demo &&
+                        libraryMatchQuery.data?.hasLibrary &&
+                        crateMatch !== undefined
+                    )}
+                    onMarkAsPlaying={handleMarkAsPlaying}
+                    onMarkAsPlayed={handleMarkAsPlayed}
+                    onDeleteRequest={handleDeleteRequest}
+                    onToggleFlag={handleToggleFlag}
+                    onEditNote={handleOpenNoteDialog}
+                    showBoothTools={modsEnabled}
+                    actionPending={pendingIds.has(request._id)}
+                  />
+                );
+              })}
             </AnimatedList>
           </ScrollArea>
         )}

@@ -1,14 +1,33 @@
-import { useState } from 'react';
+import { useState, type KeyboardEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { ArrowUpRight, Check, Laptop, Moon, Sun } from 'lucide-react';
-import { toast } from 'sonner';
+import { ArrowUpRight, Check, Laptop, Moon, Plus, Sun, X } from 'lucide-react';
+import { toast } from '@/lib/toast';
 import { getApiErrorMessage } from '@/api/client';
 
-import { useAccountUsageQuery, useCurrentUserQuery, useDeleteAccountMutation, useUpdatePasswordMutation, useUpdateProfileMutation, type AccountRole, type UpdatePasswordInput } from '@/api';
+import {
+  useAccountUsageQuery,
+  useCurrentUserQuery,
+  useDefaultDoNotPlayQuery,
+  useDeleteAccountMutation,
+  useUpdateDefaultDoNotPlayMutation,
+  useUpdatePasswordMutation,
+  useUpdateProfileMutation,
+  type AccountRole,
+  type DoNotPlayList,
+  type UpdatePasswordInput,
+} from '@/api';
 import { useToastPosition, type ToastPosition } from '@/hooks/use-toast-position';
 import { cn } from '@/lib/utils';
 import { hasModeratorsFeature } from '@/lib/feature-flags';
 import { buildProfileUpdate, isEmailChange } from '@/lib/profile-update';
+import {
+  addArtistToDoNotPlay,
+  addTrackToDoNotPlay,
+  cloneDoNotPlay,
+  countDoNotPlayItems,
+  EMPTY_DO_NOT_PLAY,
+  parseDoNotPlayTrackInput,
+} from '@/lib/room-guardrails';
 import { formatMonthlyPrice, formatResetCountdown, getQuotaIndicatorClass } from '@/lib/usage-calculator';
 import { useTheme } from '@/components/theme/theme-provider';
 import { Badge } from '@/components/ui/badge';
@@ -40,6 +59,10 @@ export function SettingsForm() {
     enabled: section === 'usage' && Boolean(userData?.user._id),
   });
   const usage = usageData?.usage;
+  const defaultDnpQuery = useDefaultDoNotPlayQuery({
+    enabled: section === 'account' && Boolean(userData?.user._id),
+  });
+  const updateDefaultDoNotPlay = useUpdateDefaultDoNotPlayMutation();
   const updateProfile = useUpdateProfileMutation();
   const updatePassword = useUpdatePasswordMutation();
   const deleteAccount = useDeleteAccountMutation();
@@ -51,6 +74,9 @@ export function SettingsForm() {
   const [accountRole, setAccountRole] = useState<AccountRole | null>(null);
   const [profileErrors, setProfileErrors] = useState<ProfileErrors>({});
   const [profilePassword, setProfilePassword] = useState('');
+  const [draftDoNotPlay, setDraftDoNotPlay] = useState<DoNotPlayList | null>(null);
+  const [dnpEntryType, setDnpEntryType] = useState<'artist' | 'track'>('artist');
+  const [dnpInput, setDnpInput] = useState('');
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -68,6 +94,52 @@ export function SettingsForm() {
     (modsEnabled && roleValue !== savedRole);
   const emailChanged = isEmailChange(emailValue, userData?.user.email ?? '');
 
+  const savedDoNotPlay =
+    defaultDnpQuery.data?.doNotPlay ??
+    userData?.user.defaultDoNotPlay ??
+    EMPTY_DO_NOT_PLAY;
+  const doNotPlayValue = draftDoNotPlay ?? savedDoNotPlay;
+  const doNotPlayCount = countDoNotPlayItems(doNotPlayValue);
+  const hasDoNotPlayChanges =
+    draftDoNotPlay !== null &&
+    JSON.stringify(draftDoNotPlay) !== JSON.stringify(savedDoNotPlay);
+
+  function handleAddDefaultDnp() {
+    const trimmed = dnpInput.trim();
+    if (!trimmed) return;
+    const base = cloneDoNotPlay(doNotPlayValue);
+    if (dnpEntryType === 'artist') {
+      setDraftDoNotPlay(addArtistToDoNotPlay(base, trimmed));
+    } else {
+      const parsed = parseDoNotPlayTrackInput(trimmed);
+      if (parsed) {
+        setDraftDoNotPlay(addTrackToDoNotPlay(base, parsed));
+      }
+    }
+    setDnpInput('');
+  }
+
+  function handleDefaultDnpKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      handleAddDefaultDnp();
+    }
+  }
+
+  async function handleSaveDefaultDnp() {
+    try {
+      await updateDefaultDoNotPlay.mutateAsync(doNotPlayValue);
+      setDraftDoNotPlay(null);
+      toast.success('Default Do Not Play list saved', {
+        description: 'You can apply these defaults whenever you create or edit a room.',
+      });
+    } catch (error) {
+      toast.error('Could not save Default Do Not Play list', {
+        description: getApiErrorMessage(error, 'Your changes were not saved. Please try again.'),
+      });
+    }
+  }
+
   async function handleProfileSubmit(event: React.FormEvent) {
     event.preventDefault();
     const errors: ProfileErrors = {};
@@ -84,10 +156,14 @@ export function SettingsForm() {
       await updateProfile.mutateAsync(payload);
       setProfilePassword('');
       setAccountRole(null);
-      toast.success('Account updated', { description: 'Your profile changes have been saved.' });
+      toast.success('Account Updated!', {
+        description: 'Your profile changes have been saved.',
+      });
     } catch (error) {
       console.error("There was an error updating a user's profile:", error);
-      toast.error('Could not update your profile', { description: getApiErrorMessage(error, 'Your changes were not saved. Please try again.') });
+      toast.error("Oops. Couldn't update your profile.", {
+        description: getApiErrorMessage(error, 'Your changes were not saved. Please try again.'),
+      });
     }
   }
 
@@ -103,12 +179,14 @@ export function SettingsForm() {
     try {
       await updatePassword.mutateAsync({ currentPassword, newPassword } as UpdatePasswordInput);
       setCurrentPassword(''); setNewPassword(''); setConfirmPassword('');
-      toast.success('Password updated', {
+      toast.success('Password Updated!', {
         description: 'Your new password is ready to use the next time you sign in.',
       });
     } catch (error) {
       console.error("There was an error updating a user's password:", error);
-      toast.error('Could not update password', { description: getApiErrorMessage(error, 'Check your current password and try again. Your password has not changed.') });
+      toast.error("Oops. Couldn't update password.", {
+        description: getApiErrorMessage(error, 'Check your current password and try again. Your password has not changed.'),
+      });
     }
   }
 
@@ -116,11 +194,15 @@ export function SettingsForm() {
     if (deleteConfirmText !== 'DELETE') return;
     try {
       await deleteAccount.mutateAsync();
-      toast.success('Account deleted', { description: 'Your account has been removed and you have been signed out.' });
+      toast.success('Account Deleted.', {
+        description: 'Your account has been removed and you have been signed out.',
+      });
       navigate('/login', { replace: true });
     } catch (error) {
       console.error("There was an error deleting the user's account:", error);
-      toast.error('Could not delete your account', { description: getApiErrorMessage(error, 'Your account is still active. Please try again.') });
+      toast.error("Oops. Couldn't delete your account.", {
+        description: getApiErrorMessage(error, 'Your account is still active. Please try again.'),
+      });
     }
   }
 
@@ -166,6 +248,158 @@ export function SettingsForm() {
             <Button type="submit" disabled={!hasProfileChanges || updateProfile.isPending}>{updateProfile.isPending ? 'Saving…' : 'Save changes'}</Button>
           </>}</div>
         </form>
+
+        <div className="mt-8 grid gap-5 border-t pt-8 md:grid-cols-[220px_1fr]">
+          <FieldCopy
+            title="Default Do Not Play List"
+            description="Reusable blocked artists and songs you can apply to new rooms in one click."
+          />
+          <div className="space-y-3 rounded-lg border bg-muted/20 p-4">
+            {defaultDnpQuery.isLoading && !userData?.user.defaultDoNotPlay ? (
+              <div className="h-20 animate-pulse rounded-md bg-muted" />
+            ) : (
+              <>
+                <div className="flex items-center gap-1.5">
+                  <div className="inline-flex shrink-0 rounded-md border bg-background p-0.5 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => setDnpEntryType('artist')}
+                      className={cn(
+                        'rounded px-2 py-1 transition-colors',
+                        dnpEntryType === 'artist'
+                          ? 'bg-muted font-medium text-foreground'
+                          : 'text-muted-foreground hover:text-foreground'
+                      )}
+                    >
+                      Artist
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDnpEntryType('track')}
+                      className={cn(
+                        'rounded px-2 py-1 transition-colors',
+                        dnpEntryType === 'track'
+                          ? 'bg-muted font-medium text-foreground'
+                          : 'text-muted-foreground hover:text-foreground'
+                      )}
+                    >
+                      Song
+                    </button>
+                  </div>
+                  <Input
+                    type="text"
+                    value={dnpInput}
+                    onChange={(event) => setDnpInput(event.target.value)}
+                    onKeyDown={handleDefaultDnpKeyDown}
+                    placeholder={
+                      dnpEntryType === 'artist'
+                        ? 'Artist name'
+                        : 'Song - Artist or title'
+                    }
+                    aria-label={
+                      dnpEntryType === 'artist'
+                        ? 'Add artist to Default Do Not Play list'
+                        : 'Add song to Default Do Not Play list'
+                    }
+                    className="h-9 flex-1 text-sm"
+                  />
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={handleAddDefaultDnp}
+                    disabled={!dnpInput.trim()}
+                    className="h-9 shrink-0 px-2.5"
+                  >
+                    <Plus className="size-3.5" />
+                    <span>Add</span>
+                  </Button>
+                </div>
+
+                {doNotPlayCount === 0 ? (
+                  <p className="text-xs text-muted-foreground">
+                    No default blocked artists or songs yet.
+                  </p>
+                ) : (
+                  <div className="flex flex-wrap gap-1.5">
+                    {doNotPlayValue.artists.map((artist) => (
+                      <Badge
+                        key={`default-artist-${artist}`}
+                        variant="secondary"
+                        className="gap-1 pr-1 font-normal"
+                      >
+                        <span className="text-[10px] uppercase tracking-wide text-muted-foreground">
+                          Artist
+                        </span>
+                        <span>{artist}</span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDraftDoNotPlay({
+                              ...cloneDoNotPlay(doNotPlayValue),
+                              artists: doNotPlayValue.artists.filter((a) => a !== artist),
+                            })
+                          }
+                          aria-label={`Remove ${artist}`}
+                          className="ml-0.5 rounded-full p-0.5 text-muted-foreground hover:bg-muted-foreground/20 hover:text-foreground"
+                        >
+                          <X className="size-3" />
+                        </button>
+                      </Badge>
+                    ))}
+                    {doNotPlayValue.tracks.map((track, idx) => (
+                      <Badge
+                        key={`default-track-${track.spotifyTrackId ?? `${track.title}-${track.artist}-${idx}`}`}
+                        variant="secondary"
+                        className="gap-1 pr-1 font-normal"
+                      >
+                        <span>
+                          {track.title}
+                          {track.artist ? ` · ${track.artist}` : ''}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDraftDoNotPlay({
+                              ...cloneDoNotPlay(doNotPlayValue),
+                              tracks: doNotPlayValue.tracks.filter((_, i) => i !== idx),
+                            })
+                          }
+                          aria-label={`Remove ${track.title}`}
+                          className="ml-0.5 rounded-full p-0.5 text-muted-foreground hover:bg-muted-foreground/20 hover:text-foreground"
+                        >
+                          <X className="size-3" />
+                        </button>
+                      </Badge>
+                    ))}
+                  </div>
+                )}
+
+                <div className="flex items-center gap-2 pt-1">
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={handleSaveDefaultDnp}
+                    disabled={!hasDoNotPlayChanges || updateDefaultDoNotPlay.isPending}
+                  >
+                    {updateDefaultDoNotPlay.isPending ? 'Saving…' : 'Save defaults'}
+                  </Button>
+                  {hasDoNotPlayChanges && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => setDraftDoNotPlay(null)}
+                      disabled={updateDefaultDoNotPlay.isPending}
+                    >
+                      Reset
+                    </Button>
+                  )}
+                </div>
+              </>
+            )}
+          </div>
+        </div>
       </SettingsSection>}
 
       {section === 'usage' && <SettingsSection title="Plan & Usage" description="Review your current plan limits, room allowance, and rolling AI usage.">
@@ -280,7 +514,7 @@ export function SettingsForm() {
           </div>
           <div className="grid gap-5 border-t pt-8 md:grid-cols-[220px_1fr]">
             <FieldCopy title="Toast location" description="Choose where confirmations and notifications appear." />
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">{toastPositions.map((item) => <ChoiceCard key={item.value} selected={position === item.value} onClick={() => { setPosition(item.value); toast.success('Notification position updated', { description: `New notifications will appear at the ${item.label.toLowerCase()} of your screen.` }); }} label={item.label}><ToastPreview position={item.value} /></ChoiceCard>)}</div>
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">{toastPositions.map((item) => <ChoiceCard key={item.value} selected={position === item.value} onClick={() => { setPosition(item.value); toast.success('Notification Position Updated.', { description: `New notifications will appear at the ${item.label.toLowerCase()} of your screen.` }); }} label={item.label}><ToastPreview position={item.value} /></ChoiceCard>)}</div>
           </div>
         </div>
       </SettingsSection>}

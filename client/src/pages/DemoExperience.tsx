@@ -2,7 +2,7 @@ import { useEffect, useState } from "react"
 import axios from "axios"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { Link, Navigate, Outlet, useLocation, useParams } from "react-router-dom"
-import { toast } from "sonner"
+import { toast } from "@/lib/toast"
 import { Button } from "@/components/ui/button"
 import { AppLoading } from "@/components/app-loading"
 import { SwayLogo } from "@/components/sway-logo"
@@ -72,9 +72,13 @@ export default function DemoExperience() {
       await queryClient.cancelQueries()
       queryClient.clear()
       setRevision((value) => value + 1)
-      toast.success("Demo reset", { description: "Your room and song queue are back to their starting state. Your original session timer is unchanged." })
+      toast.success("Want more?", {
+        description: "We're glad you're enjoying Sway, so we reset the demo so you can keep exploring.",
+      })
     } catch (reason) {
-      toast.error("Couldn't reset the demo", { description: getApiErrorMessage(reason, "Please try again. Your current demo has been kept.") })
+      toast.error("Oops. Couldn't reset the demo.", {
+        description: getApiErrorMessage(reason, "Please try again. Your current demo has been kept."),
+      })
     }
     finally { setResetting(false) }
   }

@@ -72,6 +72,10 @@ const userSchema = new mongoose.Schema(
                 type: Boolean,
                 default: false,
             },
+            recapShareCard: {
+                type: Boolean,
+                default: false,
+            },
         },
         admin: {
             type: Boolean,
@@ -116,6 +120,22 @@ const userSchema = new mongoose.Schema(
             cancelAtPeriodEnd: {
                 type: Boolean,
                 default: false,
+            },
+        },
+        defaultDoNotPlay: {
+            tracks: {
+                type: [
+                    {
+                        spotifyTrackId: { type: String, trim: true, default: null },
+                        title: { type: String, trim: true, required: true, maxlength: 200 },
+                        artist: { type: String, trim: true, default: "", maxlength: 200 },
+                    },
+                ],
+                default: [],
+            },
+            artists: {
+                type: [{ type: String, trim: true, maxlength: 120 }],
+                default: [],
             },
         },
     },

@@ -1,6 +1,8 @@
 import type { Request as ExpressRequest, Response } from "express";
 import {
     createTracklist as create,
+    createTracklistFromCrate as createFromCrate,
+    createTracklistFromRoom as createFromRoom,
     deleteTracklist as remove,
     getTracklist as get,
     listOwnRoomTracklists,
@@ -23,6 +25,32 @@ export const createTracklist = async (req: ExpressRequest, res: Response) => {
         if (err instanceof TracklistValidationError) return errorResponse(res, 400, "Invalid Request", err.message);
         req.log.error({ err }, "There was an error creating a tracklist");
         return errorResponse(res, 500, "Internal Server Error", "We're having trouble creating the tracklist, please try again soon.");
+    }
+};
+
+export const createTracklistFromRoom = async (req: ExpressRequest<{ roomId: string }>, res: Response) => {
+    try {
+        const tracklist = await createFromRoom(req.user!, req.params.roomId, req.body);
+        return res.status(201).json({ success: true, tracklist });
+    } catch (err) {
+        if (err instanceof TracklistValidationError) return errorResponse(res, 400, "Invalid Request", err.message);
+        if (err instanceof TracklistNotFoundError) return errorResponse(res, 404, "Resource not found", err.message);
+        if (err instanceof TracklistForbiddenError) return errorResponse(res, 403, "Forbidden: not authorized", err.message);
+        req.log.error({ err }, "There was an error creating a tracklist from a room");
+        return errorResponse(res, 500, "Internal Server Error", "We're having trouble creating the tracklist from this room, please try again soon.");
+    }
+};
+
+export const createTracklistFromCrate = async (req: ExpressRequest<{ crateId: string }>, res: Response) => {
+    try {
+        const tracklist = await createFromCrate(req.user!, req.params.crateId, req.body);
+        return res.status(201).json({ success: true, tracklist });
+    } catch (err) {
+        if (err instanceof TracklistValidationError) return errorResponse(res, 400, "Invalid Request", err.message);
+        if (err instanceof TracklistNotFoundError) return errorResponse(res, 404, "Resource not found", err.message);
+        if (err instanceof TracklistForbiddenError) return errorResponse(res, 403, "Forbidden: not authorized", err.message);
+        req.log.error({ err }, "There was an error creating a tracklist from a crate");
+        return errorResponse(res, 500, "Internal Server Error", "We're having trouble creating the tracklist from this crate, please try again soon.");
     }
 };
 
@@ -50,9 +78,10 @@ export const getOwnRoomTracklists = async (req: ExpressRequest, res: Response) =
 
 export const getPublicTracklists = async (req: ExpressRequest, res: Response) => {
     try {
-        const tracklists = await listPublicTracklists(req.query);
-        return res.status(200).json({ success: true, tracklists });
+        const { tracklists, nextCursor, hasMore } = await listPublicTracklists(req.query);
+        return res.status(200).json({ success: true, tracklists, nextCursor, hasMore });
     } catch (err) {
+        if (err instanceof TracklistValidationError) return errorResponse(res, 400, "Invalid Request", err.message);
         req.log.error({ err }, "There was an error fetching public tracklists");
         return errorResponse(res, 500, "Internal Server Error", "We're having trouble loading public tracklists, please try again soon.");
     }

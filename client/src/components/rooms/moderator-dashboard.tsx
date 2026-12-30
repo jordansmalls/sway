@@ -1,6 +1,6 @@
 import { Link, useNavigate } from "react-router-dom"
 import { Check, ExternalLink, Inbox, Radio, ShieldCheck, Users, X } from "lucide-react"
-import { toast } from "sonner"
+import { toast } from "@/lib/toast"
 
 import { getApiErrorMessage } from "@/api/client"
 import {
@@ -83,9 +83,11 @@ function ActiveModeratedRoomCard({
   async function handleLeave() {
     try {
       await removeMutation.mutateAsync(currentUserId)
-      toast.success("Left booth", { description: `You are no longer moderating ${room.roomName}.` })
+      toast.success("You Left the Booth.", {
+        description: `You are no longer moderating ${room.roomName}.`,
+      })
     } catch (error) {
-      toast.error("Couldn't leave room", {
+      toast.error("Oops. Couldn't leave room.", {
         description: getApiErrorMessage(error, "Please try again."),
       })
     }
@@ -151,10 +153,12 @@ export function ModeratorDashboard() {
   async function handleAccept(roomId: string) {
     try {
       const result = await acceptMutation.mutateAsync(roomId)
-      toast.success("Invite accepted", { description: result.message })
+      toast.success("Invite Accepted!", {
+        description: result.message,
+      })
       navigate(`/room/admin/${result.roomCode}`)
     } catch (error) {
-      toast.error("Couldn't accept invite", {
+      toast.error("Oops. Couldn't accept invite.", {
         description: getApiErrorMessage(error, "Please try again."),
       })
     }
@@ -162,10 +166,15 @@ export function ModeratorDashboard() {
 
   async function handleDecline(roomId: string) {
     try {
+      const declinedRoomName = invites.find((item) => item.roomId === roomId)?.roomName
       await declineMutation.mutateAsync(roomId)
-      toast.info("Invite declined")
+      toast.info("Invite Declined.", {
+        description: declinedRoomName
+          ? `You declined the moderator invite for ${declinedRoomName}.`
+          : "This moderator invite has been removed from your inbox.",
+      })
     } catch (error) {
-      toast.error("Couldn't decline invite", {
+      toast.error("Oops. Couldn't decline invite.", {
         description: getApiErrorMessage(error, "Please try again."),
       })
     }
@@ -326,10 +335,12 @@ export function ModeratorAccessStrip() {
   async function handleAccept(roomId: string) {
     try {
       const result = await acceptMutation.mutateAsync(roomId)
-      toast.success("Invite accepted", { description: result.message })
+      toast.success("Invite Accepted!", {
+        description: result.message,
+      })
       navigate(`/room/admin/${result.roomCode}`)
     } catch (error) {
-      toast.error("Couldn't accept invite", {
+      toast.error("Oops. Couldn't accept invite.", {
         description: getApiErrorMessage(error, "Please try again."),
       })
     }
@@ -337,10 +348,15 @@ export function ModeratorAccessStrip() {
 
   async function handleDecline(roomId: string) {
     try {
+      const declinedRoomName = invites.find((item) => item.roomId === roomId)?.roomName
       await declineMutation.mutateAsync(roomId)
-      toast.info("Invite declined")
+      toast.info("Invite Declined.", {
+        description: declinedRoomName
+          ? `You declined the moderator invite for ${declinedRoomName}.`
+          : "This moderator invite has been removed from your inbox.",
+      })
     } catch (error) {
-      toast.error("Couldn't decline invite", {
+      toast.error("Oops. Couldn't decline invite.", {
         description: getApiErrorMessage(error, "Please try again."),
       })
     }

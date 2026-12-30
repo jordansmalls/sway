@@ -11,7 +11,7 @@ import {
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { SpinnerButton } from '../buttons/spinner-button';
-import { toast } from 'sonner';
+import { toast } from '@/lib/toast';
 import { Trash2 } from 'lucide-react';
 import { getApiErrorMessage } from '@/api/client';
 import { useDeleteRoomMutation } from '@/api/rooms';
@@ -58,7 +58,9 @@ const DeleteRoomDialog: React.FC<DeleteRoomDialogProps> = ({
 
   const handleDeleteRoom = async () => {
     if (!user?._id) {
-      toast.error("Something went wrong.", { description: "You are not authorized to delete this room." })
+      toast.error("Oops. Permission denied.", {
+        description: "You are not authorized to delete this room.",
+      })
       return;
     }
 
@@ -67,8 +69,8 @@ const DeleteRoomDialog: React.FC<DeleteRoomDialogProps> = ({
         roomId: roomId || roomCode,
       });
 
-      toast.success('Deletion Complete', {
-        description: `${roomName} is gone for good.`,
+      toast.success('Room Deleted.', {
+        description: `${roomName} has been permanently deleted.`,
       });
 
       // Close the dialog
@@ -80,7 +82,7 @@ const DeleteRoomDialog: React.FC<DeleteRoomDialogProps> = ({
       }
     } catch (error) {
       console.error('Error deleting room:', error);
-      toast.error('Failed to delete room', {
+      toast.error("Oops. Couldn't delete room.", {
         description: getApiErrorMessage(error, 'Please try again.'),
       });
     }

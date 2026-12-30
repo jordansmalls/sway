@@ -1,4 +1,4 @@
-import { useState, type KeyboardEvent } from 'react';
+import { useEffect, useRef, useState, type FocusEvent, type KeyboardEvent } from 'react';
 import axios from 'axios';
 import { ArrowLeft, Search, ShieldCheck, Sparkles } from 'lucide-react';
 import { useDebouncedValue } from '../../hooks/use-debounced-value';
@@ -6,9 +6,11 @@ import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { Spinner } from '../ui/spinner';
 import { useSearchTracksQuery, useVibeSearchMutation } from '@/api/spotify';
+import type { DoNotPlayList } from '@/api/types';
 import { useDemoSession } from '@/components/demo/demo-context';
 import { getApiErrorMessage } from '@/api/client';
 import { formatDuration } from '@/lib/format';
+import { isSpotifyTrackBlockedByDoNotPlay } from '@/lib/room-guardrails';
 import { cn } from '@/lib/utils';
 import {
   shouldSuggestVibeSearch,
@@ -31,14 +33,17 @@ export interface SpotifySearchTrack {
 interface SpotifySearchProps {
   onTrackSelect: (track: SpotifySearchTrack) => void;
   allowExplicit?: boolean;
+  doNotPlay?: DoNotPlayList | null;
   roomId?: string;
 }
 
 type SearchMode = 'literal' | 'vibe';
 
-const SpotifySearch = ({ onTrackSelect, allowExplicit = true, roomId }: SpotifySearchProps) => {
+const SpotifySearch = ({ onTrackSelect, allowExplicit = true, doNotPlay, roomId }: SpotifySearchProps) => {
   const demo = useDemoSession();
   const [mode, setMode] = useState<SearchMode>('literal');
+  const [isPopoverOpen, setIsPopoverOpen] = useState(false);
+  const containerRef = useRef<HTMLDivElement>(null);
   const [search, setSearch] = useState('');
   const [vibePrompt, setVibePrompt] = useState('');
   const [vibeQuota, setVibeQuota] = useState<{ remaining: number; limit: number } | null>(null);
@@ -53,13 +58,25 @@ const SpotifySearch = ({ onTrackSelect, allowExplicit = true, roomId }: SpotifyS
   const vibeResults = vibeData?.tracks ?? [];
 
   // Unknown (undefined) stays selectable; the server makes the final call.
-  const isBlocked = (track: SpotifySearchTrack) => !allowExplicit && track.explicit === true;
+  const getBlockReason = (track: SpotifySearchTrack): 'explicit' | 'do_not_play' | null => {
+    if (!allowExplicit && track.explicit === true) return 'explicit';
+    if (
+      isSpotifyTrackBlockedByDoNotPlay(
+        { id: track.id, name: track.name, artists: track.artist },
+        doNotPlay
+      )
+    ) {
+      return 'do_not_play';
+    }
+    return null;
+  };
 
   const handleSelect = (track: SpotifySearchTrack) => {
-    if (isBlocked(track)) return;
+    if (getBlockReason(track) !== null) return;
     onTrackSelect(track);
     setSearch('');
     setVibePrompt('');
+    setIsPopoverOpen(false);
     vibeMutation.reset();
   };
 
@@ -94,6 +111,7 @@ const SpotifySearch = ({ onTrackSelect, allowExplicit = true, roomId }: SpotifyS
   const enterVibeMode = (autoRun = false) => {
     const carried = search.trim();
     setMode('vibe');
+    setIsPopoverOpen(false);
     vibeMutation.reset();
     if (carried) {
       setVibePrompt(carried);
@@ -121,6 +139,49 @@ const SpotifySearch = ({ onTrackSelect, allowExplicit = true, roomId }: SpotifyS
     }
   };
 
+  const hasLiteralPopover =
+    mode === 'literal' &&
+    isPopoverOpen &&
+    (searchQuery.isFetching ||
+      searchQuery.isError ||
+      (canLiteralSearch && searchQuery.isSuccess && literalResults.length === 0) ||
+      literalResults.length > 0);
+
+  useEffect(() => {
+    if (!hasLiteralPopover) return;
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        setIsPopoverOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, { capture: true });
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, { capture: true });
+    };
+  }, [hasLiteralPopover]);
+
+  useEffect(() => {
+    if (!isPopoverOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (!containerRef.current?.contains(event.target as Node)) {
+        setIsPopoverOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+    };
+  }, [isPopoverOpen]);
+
+  const handleLiteralBlur = (event: FocusEvent<HTMLDivElement>) => {
+    const nextFocused = event.relatedTarget as Node | null;
+    if (nextFocused && !containerRef.current?.contains(nextFocused)) {
+      setIsPopoverOpen(false);
+    }
+  };
+
   const showVibeAutoSuggest =
     mode === 'literal' &&
     canLiteralSearch &&
@@ -129,7 +190,12 @@ const SpotifySearch = ({ onTrackSelect, allowExplicit = true, roomId }: SpotifyS
     shouldSuggestVibeSearch(debouncedSearchValue, literalResults.length);
 
   const renderTrackRow = (track: SpotifySearchTrack) => {
-    const blocked = isBlocked(track);
+    const blockReason = getBlockReason(track);
+    const blocked = blockReason !== null;
+    const blockLabel =
+      blockReason === 'do_not_play'
+        ? 'Not available for this event'
+        : 'Not allowed in this room';
     return (
       <button
         type="button"
@@ -146,6 +212,8 @@ const SpotifySearch = ({ onTrackSelect, allowExplicit = true, roomId }: SpotifyS
         <img
           src={track.albumImage}
           alt={`Album art for ${track.name}`}
+          loading="lazy"
+          decoding="async"
           className="size-11 shrink-0 rounded-md bg-muted object-cover"
         />
         <div className="min-w-0 flex-1">
@@ -155,7 +223,7 @@ const SpotifySearch = ({ onTrackSelect, allowExplicit = true, roomId }: SpotifyS
           </div>
           <div className="truncate text-xs text-muted-foreground">{track.artist}</div>
           {blocked && (
-            <div className="truncate text-xs text-muted-foreground">Not allowed in this room</div>
+            <div className="truncate text-xs text-muted-foreground">{blockLabel}</div>
           )}
         </div>
         <div className="shrink-0 text-xs tabular-nums text-muted-foreground">
@@ -285,12 +353,20 @@ const SpotifySearch = ({ onTrackSelect, allowExplicit = true, roomId }: SpotifyS
 
   return (
     <div className="w-full space-y-2 tracking-tight">
-      <div className="relative">
+      <div
+        ref={containerRef}
+        className="relative"
+        onBlur={handleLiteralBlur}
+      >
         <div className="relative">
           <Input
             type="text"
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setIsPopoverOpen(true);
+            }}
+            onFocus={() => setIsPopoverOpen(true)}
             placeholder="Search by title or artist"
             aria-label="Search by title or artist"
             maxLength={demo ? 100 : undefined}
@@ -299,7 +375,7 @@ const SpotifySearch = ({ onTrackSelect, allowExplicit = true, roomId }: SpotifyS
           <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
         </div>
 
-        {searchQuery.isFetching && (
+        {isPopoverOpen && searchQuery.isFetching && (
           <div className="absolute z-50 mt-1 w-full rounded-lg bg-popover p-3 text-popover-foreground shadow-md ring-1 ring-foreground/10">
             <div className="flex items-center gap-3 text-sm text-muted-foreground">
               <Spinner className="size-4" />
@@ -308,13 +384,13 @@ const SpotifySearch = ({ onTrackSelect, allowExplicit = true, roomId }: SpotifyS
           </div>
         )}
 
-        {searchQuery.isError && (
+        {isPopoverOpen && searchQuery.isError && (
           <div className="absolute z-50 mt-1 w-full rounded-lg bg-popover p-3 text-sm text-destructive shadow-md ring-1 ring-foreground/10">
             {getApiErrorMessage(searchQuery.error, 'Failed to fetch tracks. Please try again.')}
           </div>
         )}
 
-        {canLiteralSearch && searchQuery.isSuccess && !searchQuery.isFetching && literalResults.length === 0 && (
+        {isPopoverOpen && canLiteralSearch && searchQuery.isSuccess && !searchQuery.isFetching && literalResults.length === 0 && (
           <div className="absolute z-50 mt-1 w-full space-y-2.5 rounded-lg bg-popover p-3 text-sm text-muted-foreground shadow-md ring-1 ring-foreground/10">
             <p>No exact title or artist matches found.</p>
             {showVibeAutoSuggest && (
@@ -335,7 +411,7 @@ const SpotifySearch = ({ onTrackSelect, allowExplicit = true, roomId }: SpotifyS
           </div>
         )}
 
-        {!searchQuery.isFetching && literalResults.length > 0 && (
+        {isPopoverOpen && !searchQuery.isFetching && literalResults.length > 0 && (
           <div className="absolute z-50 mt-1 max-h-80 w-full overflow-y-auto rounded-lg bg-popover p-1 text-popover-foreground shadow-md ring-1 ring-foreground/10">
             {literalResults.map(renderTrackRow)}
             {showVibeAutoSuggest && (

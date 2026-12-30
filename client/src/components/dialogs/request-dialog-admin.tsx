@@ -12,7 +12,7 @@ import {
   DialogTitle,
   DialogTrigger,
 } from '@/components/ui/dialog';
-import { toast } from 'sonner';
+import { toast } from '@/lib/toast';
 import { SpinnerButton } from '../buttons/spinner-button';
 import { ExplicitBadge } from '../rooms/explicit-badge';
 import SpotifySearch, { type SpotifySearchTrack } from '../rooms/spotify-search';
@@ -49,7 +49,9 @@ const RequestDialogAdmin = ({
 
   const createRequest = async () => {
     if (!selectedTrack) {
-      toast.error("Choose a track first", { description: "Search for a song and select a result before adding it to the queue." })
+      toast.error("Which Track?", {
+        description: "Search for a song and select a result before adding it to the queue.",
+      })
       return;
     }
     if (selectedTrackBlocked) return;
@@ -64,12 +66,14 @@ const RequestDialogAdmin = ({
       setIsOpen(false);
       setSelectedTrack(null);
 
-      toast.success(alreadyQueued ? "Vote added" : "Track added", { description: alreadyQueued
+      toast.success(alreadyQueued ? "Vote Added!" : "Track Added!", {
+        description: alreadyQueued
           ? `${selectedTrack.name} is already queued. Your vote has been added.`
-          : `${selectedTrack.name} by ${selectedTrack.artist} has been added to the queue.` })
+          : `${selectedTrack.name} by ${selectedTrack.artist} has been added to the queue.`,
+      })
 
     } catch (err) {
-      toast.error("Oops! Your request couldn't be processed.", {
+      toast.error("Oops. Couldn't add track.", {
         description: getApiErrorMessage(err, 'Please try again in a moment.'),
       });
     }
