@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FocusEvent, type KeyboardEvent } from 'react';
+import { useEffect, useRef, useState, type FocusEvent, type KeyboardEvent, type MouseEvent } from 'react';
 import axios from 'axios';
 import { ArrowLeft, Search, ShieldCheck, Sparkles } from 'lucide-react';
 import { useDebouncedValue } from '../../hooks/use-debounced-value';
@@ -11,6 +11,7 @@ import { useDemoSession } from '@/components/demo/demo-context';
 import { getApiErrorMessage } from '@/api/client';
 import { formatDuration } from '@/lib/format';
 import { isSpotifyTrackBlockedByDoNotPlay } from '@/lib/room-guardrails';
+import { shouldCloseSearchPopoverOnBlur } from '@/lib/search-popover';
 import { cn } from '@/lib/utils';
 import {
   shouldSuggestVibeSearch,
@@ -44,6 +45,7 @@ const SpotifySearch = ({ onTrackSelect, allowExplicit = true, doNotPlay, roomId 
   const [mode, setMode] = useState<SearchMode>('literal');
   const [isPopoverOpen, setIsPopoverOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
+  const literalInputRef = useRef<HTMLInputElement>(null);
   const [search, setSearch] = useState('');
   const [vibePrompt, setVibePrompt] = useState('');
   const [vibeQuota, setVibeQuota] = useState<{ remaining: number; limit: number } | null>(null);
@@ -51,7 +53,7 @@ const SpotifySearch = ({ onTrackSelect, allowExplicit = true, doNotPlay, roomId 
   const debouncedSearchValue = useDebouncedValue(search, demo ? 500 : 300);
   const canLiteralSearch = mode === 'literal' && debouncedSearchValue.trim().length >= 2;
   const searchQuery = useSearchTracksQuery(canLiteralSearch ? debouncedSearchValue : '');
-  const literalResults = searchQuery.data?.tracks ?? [];
+  const literalResults = canLiteralSearch ? (searchQuery.data?.tracks ?? []) : [];
 
   const vibeMutation = useVibeSearchMutation();
   const vibeData = vibeMutation.data;
@@ -71,6 +73,20 @@ const SpotifySearch = ({ onTrackSelect, allowExplicit = true, doNotPlay, roomId 
     return null;
   };
 
+  const dismissMobileKeyboardAfterSelect = () => {
+    const input = literalInputRef.current;
+    if (!input || document.activeElement !== input) return;
+    if (!window.matchMedia?.('(pointer: coarse)').matches) return;
+    // Move focus to the enclosing dialog (tabIndex=-1) rather than blurring to <body>
+    // so the soft keyboard dismisses without breaking Radix FocusScope / VoiceOver focus.
+    const dialog = containerRef.current?.closest<HTMLElement>('[role="dialog"]');
+    if (dialog) {
+      dialog.focus({ preventScroll: true });
+    } else {
+      input.blur();
+    }
+  };
+
   const handleSelect = (track: SpotifySearchTrack) => {
     if (getBlockReason(track) !== null) return;
     onTrackSelect(track);
@@ -78,6 +94,7 @@ const SpotifySearch = ({ onTrackSelect, allowExplicit = true, doNotPlay, roomId 
     setVibePrompt('');
     setIsPopoverOpen(false);
     vibeMutation.reset();
+    dismissMobileKeyboardAfterSelect();
   };
 
   const runVibeSearch = (promptOverride?: string) => {
@@ -139,13 +156,22 @@ const SpotifySearch = ({ onTrackSelect, allowExplicit = true, doNotPlay, roomId 
     }
   };
 
+  const showErrorPopover = canLiteralSearch && searchQuery.isError && !searchQuery.isFetching;
+  const showResultsPopover = !showErrorPopover && literalResults.length > 0;
+  const showLoadingPopover = canLiteralSearch && !showErrorPopover && !showResultsPopover && searchQuery.isFetching;
+  const showEmptyPopover =
+    !showErrorPopover &&
+    !showResultsPopover &&
+    !showLoadingPopover &&
+    canLiteralSearch &&
+    searchQuery.isSuccess &&
+    !searchQuery.isPlaceholderData &&
+    literalResults.length === 0;
+
   const hasLiteralPopover =
     mode === 'literal' &&
     isPopoverOpen &&
-    (searchQuery.isFetching ||
-      searchQuery.isError ||
-      (canLiteralSearch && searchQuery.isSuccess && literalResults.length === 0) ||
-      literalResults.length > 0);
+    (showErrorPopover || showResultsPopover || showLoadingPopover || showEmptyPopover);
 
   useEffect(() => {
     if (!hasLiteralPopover) return;
@@ -177,9 +203,14 @@ const SpotifySearch = ({ onTrackSelect, allowExplicit = true, doNotPlay, roomId 
 
   const handleLiteralBlur = (event: FocusEvent<HTMLDivElement>) => {
     const nextFocused = event.relatedTarget as Node | null;
-    if (nextFocused && !containerRef.current?.contains(nextFocused)) {
+    if (shouldCloseSearchPopoverOnBlur<Node>(containerRef.current, nextFocused)) {
       setIsPopoverOpen(false);
     }
+  };
+
+  const preventPopoverMouseDownBlur = (event: MouseEvent<HTMLDivElement>) => {
+    // Prevent blurring the search input before `click` fires without blocking touch scrolling.
+    event.preventDefault();
   };
 
   const showVibeAutoSuggest =
@@ -187,6 +218,7 @@ const SpotifySearch = ({ onTrackSelect, allowExplicit = true, doNotPlay, roomId 
     canLiteralSearch &&
     searchQuery.isSuccess &&
     !searchQuery.isFetching &&
+    !searchQuery.isPlaceholderData &&
     shouldSuggestVibeSearch(debouncedSearchValue, literalResults.length);
 
   const renderTrackRow = (track: SpotifySearchTrack) => {
@@ -203,7 +235,7 @@ const SpotifySearch = ({ onTrackSelect, allowExplicit = true, doNotPlay, roomId 
         onClick={() => handleSelect(track)}
         aria-disabled={blocked || undefined}
         className={cn(
-          'flex w-full items-center gap-3 rounded-md p-2 text-left transition-colors focus-visible:outline-none',
+          'flex w-full touch-manipulation items-center gap-3 rounded-md p-2 text-left transition-colors focus-visible:outline-none',
           blocked
             ? 'cursor-not-allowed opacity-50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset'
             : 'hover:bg-muted focus-visible:bg-muted'
@@ -261,6 +293,7 @@ const SpotifySearch = ({ onTrackSelect, allowExplicit = true, doNotPlay, roomId 
 
         <div className="flex items-center gap-2">
           <Input
+            ref={literalInputRef}
             type="text"
             value={vibePrompt}
             onChange={(e) => setVibePrompt(e.target.value)}
@@ -360,6 +393,7 @@ const SpotifySearch = ({ onTrackSelect, allowExplicit = true, doNotPlay, roomId 
       >
         <div className="relative">
           <Input
+            ref={literalInputRef}
             type="text"
             value={search}
             onChange={(e) => {
@@ -370,65 +404,78 @@ const SpotifySearch = ({ onTrackSelect, allowExplicit = true, doNotPlay, roomId 
             placeholder="Search by title or artist"
             aria-label="Search by title or artist"
             maxLength={demo ? 100 : undefined}
-            className="h-10 w-full rounded-lg bg-background pl-9 shadow-none"
+            className="h-10 w-full rounded-lg bg-background pl-9 pr-9 shadow-none"
           />
           <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+          {showResultsPopover && searchQuery.isFetching && (
+            <Spinner
+              aria-label="Updating search results"
+              className="pointer-events-none absolute right-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
+            />
+          )}
         </div>
 
-        {isPopoverOpen && searchQuery.isFetching && (
-          <div className="absolute z-50 mt-1 w-full rounded-lg bg-popover p-3 text-popover-foreground shadow-md ring-1 ring-foreground/10">
-            <div className="flex items-center gap-3 text-sm text-muted-foreground">
-              <Spinner className="size-4" />
-              <span>Searching Spotify...</span>
-            </div>
-          </div>
-        )}
-
-        {isPopoverOpen && searchQuery.isError && (
-          <div className="absolute z-50 mt-1 w-full rounded-lg bg-popover p-3 text-sm text-destructive shadow-md ring-1 ring-foreground/10">
-            {getApiErrorMessage(searchQuery.error, 'Failed to fetch tracks. Please try again.')}
-          </div>
-        )}
-
-        {isPopoverOpen && canLiteralSearch && searchQuery.isSuccess && !searchQuery.isFetching && literalResults.length === 0 && (
-          <div className="absolute z-50 mt-1 w-full space-y-2.5 rounded-lg bg-popover p-3 text-sm text-muted-foreground shadow-md ring-1 ring-foreground/10">
-            <p>No exact title or artist matches found.</p>
-            {showVibeAutoSuggest && (
-              <button
-                type="button"
-                onClick={() => enterVibeMode(true)}
-                className="flex w-full items-center justify-between gap-2 rounded-md border border-primary/25 bg-primary/10 px-3 py-2 text-left text-xs font-medium text-primary transition-colors hover:bg-primary/15"
-              >
-                <span className="flex items-center gap-2 min-w-0">
-                  <Sparkles className="size-3.5 shrink-0" aria-hidden="true" />
-                  <span className="truncate">
-                    Try Vibe Search for “{debouncedSearchValue.trim()}”
-                  </span>
-                </span>
-                <span className="shrink-0 font-semibold">Go →</span>
-              </button>
+        {hasLiteralPopover && (
+          <div
+            onMouseDown={preventPopoverMouseDownBlur}
+            className="absolute z-50 mt-1 w-full rounded-lg bg-popover text-popover-foreground shadow-md ring-1 ring-foreground/10"
+          >
+            {showLoadingPopover && (
+              <div className="p-3">
+                <div className="flex items-center gap-3 text-sm text-muted-foreground">
+                  <Spinner className="size-4" />
+                  <span>Searching Spotify...</span>
+                </div>
+              </div>
             )}
-          </div>
-        )}
 
-        {isPopoverOpen && !searchQuery.isFetching && literalResults.length > 0 && (
-          <div className="absolute z-50 mt-1 max-h-80 w-full overflow-y-auto rounded-lg bg-popover p-1 text-popover-foreground shadow-md ring-1 ring-foreground/10">
-            {literalResults.map(renderTrackRow)}
-            {showVibeAutoSuggest && (
-              <div className="mt-1 border-t p-1.5">
-                <button
-                  type="button"
-                  onClick={() => enterVibeMode(true)}
-                  className="flex w-full items-center justify-between gap-2 rounded-md bg-primary/10 px-2.5 py-2 text-left text-xs font-medium text-primary transition-colors hover:bg-primary/15"
-                >
-                  <span className="flex items-center gap-1.5 min-w-0">
-                    <Sparkles className="size-3.5 shrink-0" aria-hidden="true" />
-                    <span className="truncate">
-                      Not the song? Describe it with Vibe Search
+            {showErrorPopover && (
+              <div className="p-3 text-sm text-destructive">
+                {getApiErrorMessage(searchQuery.error, 'Failed to fetch tracks. Please try again.')}
+              </div>
+            )}
+
+            {showEmptyPopover && (
+              <div className="space-y-2.5 p-3 text-sm text-muted-foreground">
+                <p>No exact title or artist matches found.</p>
+                {showVibeAutoSuggest && (
+                  <button
+                    type="button"
+                    onClick={() => enterVibeMode(true)}
+                    className="flex w-full touch-manipulation items-center justify-between gap-2 rounded-md border border-primary/25 bg-primary/10 px-3 py-2 text-left text-xs font-medium text-primary transition-colors hover:bg-primary/15"
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <Sparkles className="size-3.5 shrink-0" aria-hidden="true" />
+                      <span className="truncate">
+                        Try Vibe Search for “{debouncedSearchValue.trim()}”
+                      </span>
                     </span>
-                  </span>
-                  <span className="shrink-0 font-semibold">Try →</span>
-                </button>
+                    <span className="shrink-0 font-semibold">Go →</span>
+                  </button>
+                )}
+              </div>
+            )}
+
+            {showResultsPopover && (
+              <div className="max-h-[min(15rem,40dvh)] overflow-y-auto overscroll-contain p-1 sm:max-h-80">
+                {literalResults.map(renderTrackRow)}
+                {showVibeAutoSuggest && (
+                  <div className="mt-1 border-t p-1.5">
+                    <button
+                      type="button"
+                      onClick={() => enterVibeMode(true)}
+                      className="flex w-full touch-manipulation items-center justify-between gap-2 rounded-md bg-primary/10 px-2.5 py-2 text-left text-xs font-medium text-primary transition-colors hover:bg-primary/15"
+                    >
+                      <span className="flex items-center gap-1.5 min-w-0">
+                        <Sparkles className="size-3.5 shrink-0" aria-hidden="true" />
+                        <span className="truncate">
+                          Not the song? Describe it with Vibe Search
+                        </span>
+                      </span>
+                      <span className="shrink-0 font-semibold">Try →</span>
+                    </button>
+                  </div>
+                )}
               </div>
             )}
           </div>

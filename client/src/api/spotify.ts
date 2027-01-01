@@ -1,4 +1,4 @@
-import { useMutation, useQuery } from "@tanstack/react-query"
+import { keepPreviousData, useMutation, useQuery } from "@tanstack/react-query"
 
 import { apiClient } from "@/api/client"
 import type { SpotifyTrack, SpotifyTrackDetails } from "@/api/types"
@@ -83,10 +83,13 @@ export async function vibeSearchTracks(payload: VibeSearchRequest) {
 }
 
 export function useSearchTracksQuery(query: string) {
+  const hasQuery = query.trim().length > 0
   return useQuery({
     queryKey: spotifyKeys.search(query),
     queryFn: () => searchTracks(query),
-    enabled: query.trim().length > 0,
+    enabled: hasQuery,
+    // Keep prior results mounted while typing/refetching so quick mobile taps aren't lost.
+    placeholderData: hasQuery ? keepPreviousData : undefined,
     ...(isDemoExperience() ? demoCatalogOptions : {}),
   })
 }
