@@ -17,6 +17,7 @@ import {
   type UpdatePasswordInput,
 } from '@/api';
 import { useToastPosition, type ToastPosition } from '@/hooks/use-toast-position';
+import { useBrowserNotifications } from '@/hooks/use-browser-notifications';
 import { cn } from '@/lib/utils';
 import { hasModeratorsFeature } from '@/lib/feature-flags';
 import { buildProfileUpdate, isEmailChange } from '@/lib/profile-update';
@@ -35,6 +36,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Progress } from '@/components/ui/progress';
+import { Switch } from '@/components/ui/switch';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from '@/components/ui/alert-dialog';
 
 type Section = 'account' | 'usage' | 'security' | 'appearance';
@@ -69,6 +71,7 @@ export function SettingsForm() {
   const navigate = useNavigate();
   const { theme, setTheme } = useTheme();
   const { position, setPosition } = useToastPosition();
+  const browserNotifications = useBrowserNotifications();
   const [username, setUsername] = useState<string | null>(null);
   const [email, setEmail] = useState<string | null>(null);
   const [accountRole, setAccountRole] = useState<AccountRole | null>(null);
@@ -515,6 +518,50 @@ export function SettingsForm() {
           <div className="grid gap-5 border-t pt-8 md:grid-cols-[220px_1fr]">
             <FieldCopy title="Toast location" description="Choose where confirmations and notifications appear." />
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">{toastPositions.map((item) => <ChoiceCard key={item.value} selected={position === item.value} onClick={() => { setPosition(item.value); toast.success('Notification Position Updated.', { description: `New notifications will appear at the ${item.label.toLowerCase()} of your screen.` }); }} label={item.label}><ToastPreview position={item.value} /></ChoiceCard>)}</div>
+          </div>
+          <div className="grid gap-5 border-t pt-8 md:grid-cols-[220px_1fr]">
+            <FieldCopy
+              title="Browser notifications"
+              description="Get desktop alerts for new song requests in your room when you're in another tab or DJ app."
+            />
+            <div className="flex items-start justify-between gap-4 rounded-lg border bg-muted/20 p-4">
+              <div className="space-y-1">
+                <Label htmlFor="browser-notifications-toggle" className="text-sm font-medium">
+                  Desktop request alerts
+                </Label>
+                <p className="text-xs leading-5 text-muted-foreground">
+                  {!browserNotifications.supported
+                    ? 'Desktop notifications are unavailable in this browser or context (requires HTTPS on a supported desktop browser).'
+                    : browserNotifications.permission === 'denied'
+                      ? 'Notifications are blocked for Sway. Allow them in your browser site settings to turn this on.'
+                      : 'Fires while your room is open and Sway is unfocused. Rapid bursts are grouped into periodic summaries.'}
+                </p>
+              </div>
+              <Switch
+                id="browser-notifications-toggle"
+                checked={browserNotifications.enabled}
+                disabled={!browserNotifications.supported || browserNotifications.permission === 'denied'}
+                onCheckedChange={async (checked) => {
+                  if (!checked) {
+                    browserNotifications.disable();
+                    toast.info('Browser Alerts Muted.', {
+                      description: 'Desktop alerts are paused. The browser tab badge will still show unread requests.',
+                    });
+                    return;
+                  }
+                  const result = await browserNotifications.enable();
+                  if (result === 'enabled') {
+                    toast.success('Browser Alerts Enabled.', {
+                      description: "You'll be notified of new requests when you're in another tab or app.",
+                    });
+                  } else if (result === 'denied') {
+                    toast.error('Browser Alerts Blocked.', {
+                      description: 'Allow notifications for Sway in your browser settings to turn alerts on.',
+                    });
+                  }
+                }}
+              />
+            </div>
           </div>
         </div>
       </SettingsSection>}

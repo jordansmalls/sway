@@ -14,9 +14,11 @@ import { BoothTeamBar } from '../../components/rooms/booth-team-bar';
 import { ModeratorChat } from '../../components/rooms/moderator-chat';
 import { useRoomRealtime } from '@/hooks/use-room-realtime';
 import { useRoomModeratorRealtime } from '@/hooks/use-moderator-realtime';
+import { useBrowserNotifications } from '@/hooks/use-browser-notifications';
+import { useRoomRequestNotifications } from '@/hooks/use-room-request-notifications';
 import { toast } from '@/lib/toast';
 import { Button } from '../../components/ui/button';
-import { Folder, MonitorUp, Pause, Play, Radio, ShieldCheck, SquareArrowOutUpRight } from 'lucide-react';
+import { Bell, BellOff, BellRing, Folder, MonitorUp, Pause, Play, Radio, ShieldCheck, SquareArrowOutUpRight } from 'lucide-react';
 import { countDoNotPlayItems } from '@/lib/room-guardrails';
 
 
@@ -57,6 +59,7 @@ const RoomAdmin = () => {
   const [unreadChatCount, setUnreadChatCount] = useState(0);
   const goLiveMutation = useGoLiveRoomMutation();
   const updateRoomMutation = useUpdateRoomMutation();
+  const browserNotifications = useBrowserNotifications();
 
   const modsEnabled = !demo && hasModeratorsFeature(user);
   const roomCreatorId =
@@ -88,6 +91,13 @@ const RoomAdmin = () => {
     });
   };
 
+  const { notifyIncomingRequest } = useRoomRequestNotifications({
+    roomId: room?._id ?? '',
+    roomName: room?.roomName,
+    active: Boolean(room?.active && hasBoothAccess && !demo),
+    browserNotificationsEnabled: browserNotifications.enabled,
+  });
+
   // The whole admin page shares one live subscription (the request list included).
   useRoomRealtime(room?._id ?? '', roomCode, {
     role: 'dj',
@@ -96,6 +106,7 @@ const RoomAdmin = () => {
       toast.success('New Song Request!', {
         description: `${request.track.title} by ${request.track.artist} was just requested.`,
       });
+      notifyIncomingRequest(request);
     },
     onRoomEnded: () => {
       toast.info("Party's Over.", {
@@ -173,6 +184,27 @@ const RoomAdmin = () => {
         },
       }
     );
+  };
+
+  const handleToggleBrowserNotifications = async () => {
+    const result = await browserNotifications.toggle();
+    if (result === 'enabled') {
+      toast.success('Browser Alerts Enabled.', {
+        description: "You'll be notified of new requests when you're in another tab or app.",
+      });
+    } else if (result === 'disabled') {
+      toast.info('Browser Alerts Muted.', {
+        description: 'Desktop alerts are paused. The browser tab badge will still show unread requests.',
+      });
+    } else if (result === 'denied') {
+      toast.error('Browser Alerts Blocked.', {
+        description: 'Allow notifications for Sway in your browser settings to turn alerts on.',
+      });
+    } else if (result === 'unsupported') {
+      toast.info('Browser Alerts Unavailable.', {
+        description: 'This browser does not support desktop notifications.',
+      });
+    }
   };
 
   if (roomLoading || userLoading)
@@ -290,6 +322,35 @@ const RoomAdmin = () => {
               <span className="hidden sm:inline">Display</span>
               <span className="sr-only sm:hidden">Display room</span>
             </Button>
+            {!demo && room.active && browserNotifications.supported && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => void handleToggleBrowserNotifications()}
+                aria-pressed={browserNotifications.enabled}
+                className="shrink-0 text-xs"
+              >
+                {browserNotifications.enabled ? (
+                  <BellRing />
+                ) : browserNotifications.permission === 'denied' ? (
+                  <BellOff />
+                ) : (
+                  <Bell />
+                )}
+                <span className="hidden sm:inline">
+                  {browserNotifications.enabled
+                    ? 'Alerts On'
+                    : browserNotifications.permission === 'denied'
+                      ? 'Alerts Blocked'
+                      : 'Enable Alerts'}
+                </span>
+                <span className="sr-only sm:hidden">
+                  {browserNotifications.enabled
+                    ? 'Disable browser alerts'
+                    : 'Enable browser alerts'}
+                </span>
+              </Button>
+            )}
             <ShareDialog roomCode={rawRoomCode || ''} roomData={room} />
             {modsEnabled && (
               <>
