@@ -5,6 +5,7 @@ export type FeatureFlagName = keyof UserFeatureFlags
 const ENV_FLAG_KEYS: Record<FeatureFlagName, string> = {
   moderators: "VITE_FEATURE_MODERATORS",
   recapShareCard: "VITE_FEATURE_RECAP_SHARE_CARD",
+  demoVibeSearch: "VITE_FEATURE_DEMO_VIBE_SEARCH",
 }
 
 let cachedUserFlags: UserFeatureFlags | null = null
@@ -59,4 +60,10 @@ export function hasRecapShareCardFeature(
   user?: Pick<User, "featureFlags"> | null
 ): boolean {
   return isFeatureEnabled("recapShareCard", user)
+}
+
+export function hasDemoVibeSearchFeature(
+  user?: Pick<User, "featureFlags"> | null
+): boolean {
+  return isFeatureEnabled("demoVibeSearch", user)
 }

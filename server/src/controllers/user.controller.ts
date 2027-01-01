@@ -492,6 +492,11 @@ export const toggleFeatureFlag = async (req: ExpressRequest, res: Response) => {
             label: "Recap share card",
             passcode: config.recap_card_flag_passcode,
         },
+        {
+            key: "demoVibeSearch" as const,
+            label: "Demo Vibe Search",
+            passcode: config.demo_vibe_search_flag_passcode,
+        },
     ];
     const matchedFlag = flagSpecs.find((spec) => matchesFlagPasscode(trimmedCode, spec.passcode));
 

@@ -41,6 +41,7 @@ interface AppConfig {
     log_format: string | undefined;
     mods_flag_passcode: string;
     recap_card_flag_passcode: string;
+    demo_vibe_search_flag_passcode: string;
 }
 
 const config: AppConfig = {
@@ -64,6 +65,8 @@ const config: AppConfig = {
     log_format: process.env.LOG_FORMAT || undefined,
     mods_flag_passcode: process.env.MODS_FLAG_PASSCODE?.trim() || "mods",
     recap_card_flag_passcode: process.env.RECAP_CARD_FLAG_PASSCODE?.trim() || "recap-card",
+    demo_vibe_search_flag_passcode:
+        process.env.DEMO_VIBE_SEARCH_FLAG_PASSCODE?.trim() || "demo-vibe-search",
 };
 
 export function validateRuntimeConfig() {

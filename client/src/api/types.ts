@@ -11,6 +11,7 @@ export type RoomViewerRole = "owner" | "moderator" | "pending_moderator" | null
 export type UserFeatureFlags = {
   moderators: boolean
   recapShareCard?: boolean
+  demoVibeSearch?: boolean
 }
 
 export type DoNotPlayTrack = {

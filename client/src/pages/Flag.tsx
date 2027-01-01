@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import {
+  hasDemoVibeSearchFeature,
   hasModeratorsFeature,
   hasRecapShareCardFeature,
 } from "@/lib/feature-flags"
@@ -18,6 +19,7 @@ export default function Flag() {
   const user = useCurrentUser()
   const enabled = hasModeratorsFeature(user)
   const recapShareCardEnabled = hasRecapShareCardFeature(user)
+  const demoVibeSearchEnabled = hasDemoVibeSearchFeature(user)
   const [code, setCode] = useState("")
   const [error, setError] = useState("")
   const toggleMutation = useToggleFeatureFlagMutation()
@@ -77,6 +79,12 @@ export default function Flag() {
           >
             Recap Card: {recapShareCardEnabled ? "On" : "Off"}
           </Badge>
+          <Badge
+            variant={demoVibeSearchEnabled ? "default" : "outline"}
+            className="text-[11px]"
+          >
+            Demo Vibe Search: {demoVibeSearchEnabled ? "On" : "Off"}
+          </Badge>
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4">
@@ -104,11 +112,7 @@ export default function Flag() {
             disabled={!code.trim() || toggleMutation.isPending}
           >
             <ShieldCheck className="size-4" />
-            {toggleMutation.isPending
-              ? "Updating..."
-              : enabled
-                ? "Disable Feature Flag"
-                : "Enable Feature Flag"}
+            {toggleMutation.isPending ? "Updating..." : "Toggle Feature Flag"}
           </Button>
         </form>
 

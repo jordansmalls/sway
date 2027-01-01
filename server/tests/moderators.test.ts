@@ -108,6 +108,7 @@ describe("Multi-tenant room moderators and booth chat", () => {
         expect(meBefore.body.user.featureFlags).toEqual({
             moderators: false,
             recapShareCard: false,
+            demoVibeSearch: false,
         });
 
         const { roomId, roomCode } = await createRoomFor(unflagged, "Plain Room");
@@ -162,6 +163,7 @@ describe("Multi-tenant room moderators and booth chat", () => {
         expect(enabledRes.body.user.featureFlags).toEqual({
             moderators: true,
             recapShareCard: false,
+            demoVibeSearch: false,
         });
 
         await request(app).get("/api/rooms/moderated").set("Cookie", unflagged.cookie).expect(200);
@@ -181,8 +183,35 @@ describe("Multi-tenant room moderators and booth chat", () => {
         expect(disabledRes.body.user.featureFlags).toEqual({
             moderators: false,
             recapShareCard: false,
+            demoVibeSearch: false,
         });
         expect(disabledRes.body.user.accountRole).toBe("dj");
+
+        // Demo Vibe Search flag toggles cleanly via its passcode ("demo-vibe-search").
+        const demoVibeOn = await request(app)
+            .post("/api/users/feature-flags/toggle")
+            .set("Cookie", unflagged.cookie)
+            .send({ code: "demo-vibe-search" })
+            .expect(200);
+        expect(demoVibeOn.body.flag).toBe("demoVibeSearch");
+        expect(demoVibeOn.body.enabled).toBe(true);
+        expect(demoVibeOn.body.user.featureFlags).toEqual({
+            moderators: false,
+            recapShareCard: false,
+            demoVibeSearch: true,
+        });
+
+        const demoVibeOff = await request(app)
+            .post("/api/users/feature-flags/toggle")
+            .set("Cookie", unflagged.cookie)
+            .send({ code: "demo-vibe-search" })
+            .expect(200);
+        expect(demoVibeOff.body.enabled).toBe(false);
+        expect(demoVibeOff.body.user.featureFlags).toEqual({
+            moderators: false,
+            recapShareCard: false,
+            demoVibeSearch: false,
+        });
     });
 
     it("supports DJ and moderator account roles once flagged and blocks moderator accounts from creating rooms", async () => {
